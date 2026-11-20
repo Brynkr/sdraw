@@ -1,0 +1,68 @@
+import { useState } from 'react';
+import { newId } from '../core/ids';
+import { useStore } from '../core/store';
+import { ColorField, MaterialPicker, NumField, TextField } from './fields';
+import { toast } from './toast';
+
+export default function RoofMaterialsPanel() {
+  const roof = useStore((s) => s.doc.project.roof);
+  const materials = useStore((s) => s.doc.project.materials);
+  const sel = useStore((s) => s.ui.selection);
+  const { setRoof, upsertMaterial, updateWall, updateRoom } = useStore.getState();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const mats = Object.values(materials);
+  const chosenMat = chosen ? materials[chosen] : undefined;
+
+  const apply = () => {
+    if (!chosenMat) return;
+    if (sel.kind === 'wall' && sel.id) updateWall(sel.id, { materialId: chosenMat.id });
+    else if (sel.kind === 'room' && sel.id) updateRoom(sel.id, { floorMaterialId: chosenMat.id });
+    else if (!sel.kind) setRoof({ materialId: chosenMat.id });
+    else toast.info('Select a wall or room first.');
+  };
+  const target = sel.kind === 'wall' ? 'selected wall' : sel.kind === 'room' ? 'room floor' : sel.kind ? 'selection' : 'roof';
+
+  return (
+    <section className="panel">
+      <h3>Roof</h3>
+      <label className="field"><span className="field-label">Type</span>
+        <select value={roof.type} aria-label="Roof type" onChange={(e) => setRoof({ type: e.target.value as typeof roof.type })}>
+          <option value="none">None</option><option value="flat">Flat</option><option value="gable">Gable</option>
+        </select>
+      </label>
+      {roof.type === 'gable' && <NumField label="Pitch" unit="°" value={roof.pitchDeg} min={5} max={70} step={1} decimals={0} onCommit={(v) => setRoof({ pitchDeg: v })} />}
+      {roof.type !== 'none' && (
+        <>
+          <NumField label="Overhang" value={roof.overhang} min={0} max={2} onCommit={(v) => setRoof({ overhang: v })} />
+          {roof.type === 'gable' && (
+            <label className="field"><span className="field-label">Ridge axis</span>
+              <select value={roof.ridgeAxis} aria-label="Ridge axis" onChange={(e) => setRoof({ ridgeAxis: e.target.value as typeof roof.ridgeAxis })}>
+                <option value="auto">Auto (longer side)</option><option value="x">Along X</option><option value="y">Along Y</option>
+              </select>
+            </label>
+          )}
+          <MaterialPicker label="Roof material" kinds={['roof', 'any']} value={roof.materialId} onChange={(m) => setRoof({ materialId: m })} />
+        </>
+      )}
+      <h3 className="sub">Materials</h3>
+      <ul className="mat-list">
+        {mats.map((m) => (
+          <li key={m.id} className={m.id === chosen ? 'active' : ''}>
+            <ColorField material={m} />
+            <button className="mat-name" aria-pressed={m.id === chosen} title="Select this material" onClick={() => setChosen(m.id)}>{m.name}</button>
+          </li>
+        ))}
+      </ul>
+      {chosenMat && (
+        <>
+          <TextField label="Name" value={chosenMat.name} onCommit={(v) => upsertMaterial({ ...chosenMat, name: v })} />
+          <NumField label="Roughness" unit="" value={chosenMat.roughness} min={0} max={1} step={0.05} onCommit={(v) => upsertMaterial({ ...chosenMat, roughness: v })} />
+        </>
+      )}
+      <div className="row">
+        <button disabled={!chosenMat} onClick={apply} title={`Apply the chosen material to the ${target}`}>Apply to {target}</button>
+        <button onClick={() => { const id = newId('mat'); upsertMaterial({ id, name: 'Custom material', color: '#cccccc', roughness: 0.8, kind: 'any' }); setChosen(id); }}>+ Custom</button>
+      </div>
+    </section>
+  );
+}
