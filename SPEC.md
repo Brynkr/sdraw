@@ -93,6 +93,13 @@ export interface Level {
   walls: Wall[];
   openings: Opening[];
   rooms: Room[];
+  lowerRoof?: LowerRoofSettings;   // roof over the part of this level with no level above; missing = 'auto'
+}
+
+export interface LowerRoofSettings {
+  type: 'auto' | 'none' | 'flat' | 'gable' | 'skillion';   // auto: skillion against the upper storey, else gable
+  pitchDeg: number;                // default 15 (gable defaults to project.roof.pitchDeg when unset)
+  materialId?: ID;                 // default project.roof.materialId
 }
 
 export interface Wall {
@@ -159,6 +166,7 @@ File format: `*.house.json` holds the `Project` object above as JSON, with `vers
 - **Wall joins:** where wall endpoints meet (within 1 cm), each wall is extended by half the other wall's thickness so corners close. MVP: simple overlap, no mitring.
 - **Floor slab:** each level gets one slab per room polygon. With no rooms, it gets one slab over the convex hull of the wall endpoints.
 - **Roof:** sits on the top level's bounding rectangle, grown by the overhang. Flat is a slab. Gable is two pitched planes plus gable-end triangles; the ridge runs along the longer side.
+- **Lower roofs (core/roofs.ts):** for a level with a level above it, the uncovered area (level wall bbox minus the upper level's wall bbox, up to 4 rectangles, pieces under 0.8 m dropped) gets a skillion lean-to against the upper wall (auto when it shares an edge), or a gable otherwise; flat/gable/skillion/none can be forced per level. The skillion high edge stays 0.3 m below the upper wall top. Overhang (from `project.roof`) applies on free sides only. `project.roof.type = 'none'` makes auto mean none.
 - **Helpers:** wall length/direction/normal, point-to-segment distance, projecting a point onto a wall (for placing openings), polygon area/centroid/orientation, snapping utilities, bounding box of a level or project.
 
 ## 4. Features (MVP scope)
@@ -199,7 +207,7 @@ File format: `*.house.json` holds the `Project` object above as JSON, with `vers
 | E6 | Properties panel | Edit numbers for the selected entity: wall thickness, height, length, material; opening width, height, sill, offset, kind; room name, floor material. Edits made by typing count as one undo step per field commit |
 | E7 | Levels | Add level (copies the walls of the level below on request), rename, delete, set height/elevation; active-level switcher; other levels shown faded in 2D |
 | E8 | Materials | Preset palette (plaster white, brick red, timber, concrete, slate roof, oak floor, tile, etc.); colour picker to edit; assign to a wall, room floor or roof |
-| E9 | Roof | Type (none, flat, gable), pitch, overhang, ridge axis, material |
+| E9 | Roof | Type (none, flat, gable), pitch, overhang, ridge axis, material; per-level lower roofs (auto, none, flat, gable, skillion + pitch) over uncovered parts of lower storeys |
 | E10 | Undo/redo | Ctrl+Z / Ctrl+Y (and Ctrl+Shift+Z), at least 100 steps; dragging counts as one step |
 | E11 | View modes | 2D only, 3D only, or Split (default: side by side, resizable) |
 
@@ -315,7 +323,7 @@ Most house plans arrive as a multi-sheet PDF exported from CAD, with vector line
 
 ## 12. Roadmap
 - Raster/scanned plan detection (classical line detection or a vision model)
-- Stairs, curved walls, hip roofs, roof per level, terraces
+- Stairs, curved walls, hip roofs, terraces
 - Furniture and fixtures library, drag-and-drop
 - Measurements and dimension annotations, printable plan sheets
 - Textures (PBR), daylight simulation by date and location

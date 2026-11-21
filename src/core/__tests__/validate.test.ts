@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyProject } from '../defaults';
 import { ProjectParseError, parseProjectJson, validateProject } from '../validate';
 import { listSamples } from '../samples';
+import { computeLowerRoof, uncoveredRegions } from '../roofs';
 
 describe('validateProject', () => {
   it('round-trips an empty project with no warnings', () => {
@@ -75,5 +76,25 @@ describe('samples', () => {
     expect(m['family-house'].levels).toHaveLength(2);
     expect(m.bungalow.levels).toHaveLength(1);
     expect(m.bungalow.roof.type).toBe('gable');
+  });
+  it('lowerRoof: old files stay valid; the field round-trips and is normalised', () => {
+    const base = createEmptyProject('X');
+    const old = validateProject(JSON.parse(JSON.stringify(base)));
+    expect(old.warnings).toEqual([]);
+    expect(old.project.levels[0].lowerRoof).toBeUndefined();
+    const raw = JSON.parse(JSON.stringify(base));
+    raw.levels[0].lowerRoof = { type: 'skillion', pitchDeg: 22, materialId: 'mat-tile' };
+    const r = validateProject(JSON.parse(JSON.stringify(raw)));
+    expect(r.warnings).toEqual([]);
+    expect(r.project.levels[0].lowerRoof).toEqual({ type: 'skillion', pitchDeg: 22, materialId: 'mat-tile' });
+    raw.levels[0].lowerRoof = { type: 'bogus', pitchDeg: 500 };
+    expect(validateProject(raw).project.levels[0].lowerRoof).toEqual({ type: 'auto', pitchDeg: 80 });
+  });
+  it('samples: family-house (same footprint) gets no lower roof; bungalow is single storey', () => {
+    const m = Object.fromEntries(listSamples().map((s) => [s.id, s.load()]));
+    const fh = m['family-house'];
+    expect(uncoveredRegions(fh.levels[0], fh.levels[1])).toEqual([]);
+    expect(computeLowerRoof(fh.levels[0], fh.levels[1], fh.roof)).toBeNull();
+    expect(m.bungalow.levels[0].lowerRoof).toBeUndefined();
   });
 });

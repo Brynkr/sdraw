@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { computeLowerRoof, uncoveredRegions } from '../../../core/roofs';
 import { buildProjectFromDetection, defaultSelection, detectPlans, type DetectionResult, type PdfjsLike } from '../index';
 
 /** Private real-world sample (gitignored). The suite is skipped when it is not present. */
@@ -62,5 +63,8 @@ describe.skipIf(!existsSync(SAMPLE))('detectPlans on the real example PDF', () =
       expect(p.y).toBeGreaterThan(Math.min(...gy) - 1);
       expect(p.y).toBeLessThan(Math.max(...gy) + 1);
     }
+    // the imported ground floor gets at least one lower-roof piece by default
+    expect(uncoveredRegions(gf, ff).length).toBeGreaterThanOrEqual(1);
+    expect(computeLowerRoof(gf, ff, proj.roof)!.pieces.length).toBeGreaterThanOrEqual(1);
   });
 });

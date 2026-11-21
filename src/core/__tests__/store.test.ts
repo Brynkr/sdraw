@@ -250,3 +250,22 @@ describe('integration seams', () => {
     expect(lv.elevation).toBeGreaterThan(0);
   });
 });
+
+describe('setLevelLowerRoof', () => {
+  it('creates and patches the lower roof, one undo step each', () => {
+    const id = level().id;
+    expect(level().lowerRoof).toBeUndefined();
+    S().setLevelLowerRoof(id, { type: 'gable' });
+    expect(level().lowerRoof).toEqual({ type: 'gable', pitchDeg: S().doc.project.roof.pitchDeg });
+    S().setLevelLowerRoof(id, { pitchDeg: 12 });
+    expect(level().lowerRoof).toEqual({ type: 'gable', pitchDeg: 12 });
+    S().undo();
+    expect(level().lowerRoof!.pitchDeg).toBe(S().doc.project.roof.pitchDeg);
+    S().undo();
+    expect(level().lowerRoof).toBeUndefined();
+  });
+  it('ignores unknown levels', () => {
+    S().setLevelLowerRoof('nope', { type: 'flat' });
+    expect(canUndo(S())).toBe(false);
+  });
+});

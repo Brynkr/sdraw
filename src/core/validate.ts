@@ -112,6 +112,15 @@ export function validateProject(input: unknown): ValidationResult {
       openings: [],
       rooms: [],
     };
+    if (isObj(lv.lowerRoof)) {
+      const lr = lv.lowerRoof;
+      const t = lr.type;
+      level.lowerRoof = {
+        type: t === 'none' || t === 'flat' || t === 'gable' || t === 'skillion' || t === 'auto' ? t : 'auto',
+        pitchDeg: num(lr.pitchDeg, 15, 1, 80),
+      };
+      if (typeof lr.materialId === 'string') level.lowerRoof.materialId = matOr(lr.materialId, DEFAULT_ROOF_MATERIAL_ID, `${lname} lower roof`);
+    }
     const wallIds = new Set<string>();
     (Array.isArray(lv.walls) ? lv.walls : []).forEach((wv, wi) => {
       const where = `${lname}, wall ${wi + 1}`;

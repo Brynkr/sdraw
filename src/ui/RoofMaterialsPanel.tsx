@@ -2,13 +2,16 @@ import { useState } from 'react';
 import { newId } from '../core/ids';
 import { useStore } from '../core/store';
 import { ColorField, MaterialPicker, NumField, TextField } from './fields';
+import { hasUncovered } from '../core/roofs';
+import type { LowerRoofSettings } from '../core/model';
 import { toast } from './toast';
 
 export default function RoofMaterialsPanel() {
   const roof = useStore((s) => s.doc.project.roof);
   const materials = useStore((s) => s.doc.project.materials);
   const sel = useStore((s) => s.ui.selection);
-  const { setRoof, upsertMaterial, updateWall, updateRoom } = useStore.getState();
+  const levels = useStore((s) => s.doc.project.levels);
+  const { setRoof, setLevelLowerRoof, upsertMaterial, updateWall, updateRoom } = useStore.getState();
   const [chosen, setChosen] = useState<string | null>(null);
   const mats = Object.values(materials);
   const chosenMat = chosen ? materials[chosen] : undefined;
@@ -42,6 +45,29 @@ export default function RoofMaterialsPanel() {
             </label>
           )}
           <MaterialPicker label="Roof material" kinds={['roof', 'any']} value={roof.materialId} onChange={(m) => setRoof({ materialId: m })} />
+        </>
+      )}
+      {levels.some((_, i) => hasUncovered(levels, i)) && (
+        <>
+          <h3 className="sub">Lower roofs</h3>
+          {levels.map((l, i) => {
+            if (!hasUncovered(levels, i)) return null;
+            const type = l.lowerRoof?.type ?? 'auto';
+            const pitch = l.lowerRoof?.pitchDeg ?? (type === 'gable' ? roof.pitchDeg : 15);
+            return (
+              <div key={l.id}>
+                <label className="field"><span className="field-label">{l.name}</span>
+                  <select value={type} aria-label={`Lower roof type, ${l.name}`} onChange={(e) => setLevelLowerRoof(l.id, { type: e.target.value as LowerRoofSettings['type'] })}>
+                    <option value="auto">Auto</option><option value="none">None</option><option value="flat">Flat</option>
+                    <option value="gable">Gable</option><option value="skillion">Skillion</option>
+                  </select>
+                </label>
+                {(type === 'auto' || type === 'gable' || type === 'skillion') && (
+                  <NumField label="Pitch" unit="°" value={pitch} min={5} max={70} step={1} decimals={0} onCommit={(v) => setLevelLowerRoof(l.id, { pitchDeg: v })} />
+                )}
+              </div>
+            );
+          })}
         </>
       )}
       <h3 className="sub">Materials</h3>

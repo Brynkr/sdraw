@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { produce } from 'immer';
-import type { ID, Level, Material, Opening, Project, Room, RoofSettings, Underlay, Vec2, Wall } from './model';
+import type { ID, Level, LowerRoofSettings, Material, Opening, Project, Room, RoofSettings, Underlay, Vec2, Wall } from './model';
 import {
   DEFAULT_FLOOR_MATERIAL_ID,
   createEmptyProject,
@@ -93,6 +93,8 @@ export interface Actions {
   deleteUnderlay(id: ID): void;
   upsertMaterial(m: Material): void;
   setRoof(patch: Partial<RoofSettings>): void;
+  /** Patch a level's lower roof (created from defaults when missing). One undo step. */
+  setLevelLowerRoof(levelId: ID, patch: Partial<LowerRoofSettings>): void;
   /* history */
   undo(): void;
   redo(): void;
@@ -488,6 +490,17 @@ export const useStore = create<Store>()((set, get) => {
     setRoof(patch) {
       mutate((d) => {
         Object.assign(d.roof, stripUndefined(patch));
+      });
+    },
+
+    setLevelLowerRoof(levelId, patch) {
+      mutate((d) => {
+        const l = d.levels.find((x) => x.id === levelId);
+        if (!l) return;
+        const p = stripUndefined(patch);
+        const type = p.type ?? l.lowerRoof?.type ?? 'auto';
+        const base: LowerRoofSettings = l.lowerRoof ?? { type: 'auto', pitchDeg: type === 'gable' ? d.roof.pitchDeg : 15 };
+        l.lowerRoof = { ...base, ...p };
       });
     },
 

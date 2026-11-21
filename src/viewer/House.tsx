@@ -7,6 +7,7 @@ import {
   type WallBox, type Slab,
 } from '../core/geometry';
 import type { Level, Material, Project, RoofSettings } from '../core/model';
+import { computeLowerRoof, upperLevelOf } from '../core/roofs';
 import { buildSlabGeometry } from './slabGeometry';
 
 /* ---------------- materials ---------------- */
@@ -224,6 +225,34 @@ function Roof({ levels, roof, cache, visible }: { levels: Level[]; roof: RoofSet
   return <mesh geometry={built.bg} material={material} castShadow receiveShadow />;
 }
 
+function LowerRoof({ level, upper, roof, cache }: { level: Level; upper: Level; roof: RoofSettings; cache: MaterialCache }) {
+  const built = useMemo(() => {
+    const g = computeLowerRoof(level, upper, roof);
+    if (!g) return null;
+    const bg = new BufferGeometry();
+    bg.setAttribute('position', new Float32BufferAttribute(g.positions, 3));
+    bg.setIndex(g.indices);
+    bg.computeVertexNormals();
+    if (g.gableEndStart !== undefined) {
+      bg.addGroup(0, g.gableEndStart, 0);
+      bg.addGroup(g.gableEndStart, g.indices.length - g.gableEndStart, 1);
+    }
+    const wallMat = level.walls[0]?.materialId ?? 'mat-plaster';
+    return { bg, split: g.gableEndStart !== undefined, wallMat, materialId: g.materialId };
+  }, [level, upper, roof]);
+  useEffect(() => () => built?.bg.dispose(), [built]);
+  if (!built) return null;
+  const roofMat = cache.get(built.materialId, false, '#4b4f57');
+  const material = built.split ? [roofMat, cache.get(built.wallMat, false, '#e8e4dc')] : roofMat;
+  // not selectable: no pointer handlers, and excluded from raycasts
+  return <mesh geometry={built.bg} material={material} castShadow receiveShadow raycast={() => null} />;
+}
+
+/** Whether the lower roof of level `i` shows: roof toggle on, and the level above it is visible in the cutaway. */
+export function lowerRoofVisible(showRoof: boolean, cutaway: number | null, upperIndex: number) {
+  return showRoof && (cutaway === null || upperIndex <= cutaway);
+}
+
 /* ---------------- house ---------------- */
 
 export function roofVisible(showRoof: boolean, cutaway: number | null, levelCount: number) {
@@ -247,6 +276,11 @@ export default function House({ groupRef }: { groupRef: React.Ref<Group> }) {
           <LevelView key={l.id} level={l} cache={cache} selKind={selKind} selId={selId} />
         ),
       )}
+      {levels.map((l, i) => {
+        const upper = upperLevelOf(levels, i);
+        if (!upper || !lowerRoofVisible(showRoof, cutaway, levels.indexOf(upper))) return null;
+        return <LowerRoof key={l.id} level={l} upper={upper} roof={roof} cache={cache} />;
+      })}
       <Roof levels={levels} roof={roof} cache={cache} visible={roofVisible(showRoof, cutaway, levels.length)} />
     </group>
   );

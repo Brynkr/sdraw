@@ -477,7 +477,7 @@ export interface RoofGeometry {
 
 const FLAT_ROOF_THICKNESS = 0.15;
 
-class MeshBuilder {
+export class MeshBuilder {
   positions: number[] = [];
   indices: number[] = [];
   /** Add a convex planar polygon; winding is fixed so the face normal points toward `outward`. */

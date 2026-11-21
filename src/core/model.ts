@@ -20,6 +20,14 @@ export interface Level {
   walls: Wall[];
   openings: Opening[];
   rooms: Room[];
+  /** Roof over the parts of this level that have no level above them. Missing = { type: 'auto' }. Ignored on the top level. */
+  lowerRoof?: LowerRoofSettings;
+}
+
+export interface LowerRoofSettings {
+  type: 'auto' | 'none' | 'flat' | 'gable' | 'skillion';   // auto = skillion against the upper storey, else gable
+  pitchDeg: number;                // gable / skillion
+  materialId?: ID;                 // default: project.roof.materialId
 }
 
 export interface Wall {

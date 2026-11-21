@@ -36,7 +36,7 @@ deleteLevel(id)          // no-op for the last level; also removes its underlays
 setActiveLevel(id)
 moveLevel(levelId, dx, dy)   // translate a level's walls, rooms and underlays by (dx,dy) metres; one undo step
 addUnderlay(u /*Underlay minus id; levelId optional=active*/) => ID   updateUnderlay(id, patch)  deleteUnderlay(id)
-upsertMaterial(m)  setRoof(patch)
+upsertMaterial(m)  setRoof(patch)  setLevelLowerRoof(levelId, patch)   // creates Level.lowerRoof from defaults when missing
 undo() redo()
 beginTransaction() commitTransaction() cancelTransaction()   // drags: begin on pointer-down, mutate freely, commit on pointer-up
 select(kind|null, id?)  clearSelection()  setTool(t)  setViewMode(m)  setLevelCutaway(i|null)
@@ -80,6 +80,18 @@ computeRoofGeometry(project) => {type, positions:number[], indices:number[], bas
 Build with `new BoxGeometry(...size)`, position = `center`, `rotation.y = rotationY` (world Y already includes level elevation).
 
 Roof: vertices are non-shared per face (flat shading after `computeVertexNormals()`); use `side: DoubleSide`. Gable = 2 planes + 2 end triangles, sits on the top level that has walls; baseY = its wall tops.
+
+## Lower roofs (`roofs.ts`)
+`Level.lowerRoof?: {type:'auto'|'none'|'flat'|'gable'|'skillion', pitchDeg, materialId?}` (missing = auto; auto + project.roof 'none' = none).
+```ts
+rectDifference(a, b): BBox[]            // a minus b, <=4 rects, fewest usable pieces then largest
+uncoveredRegions(level, upper): BBox[]  // level bbox minus upper bbox, pieces < MIN_LOWER_ROOF_PIECE (0.8 m) dropped
+upperLevelOf(levels, i): Level|null     // first level above i with walls
+hasUncovered(levels, i): boolean
+resolveLowerRoof(level, roof) => {type, pitchDeg?, materialId}
+computeLowerRoof(level, upper, roof) => {positions, indices, gableEndStart?, baseY, materialId, pieces[]}|null
+```
+Same buffer conventions as `computeRoofGeometry`: indices before `gableEndStart` use the roof material, the rest (gable ends, skillion side triangles) the wall material. Skillion high edge is capped 0.3 m below the upper wall top; overhang on free sides only, 0.05 m extension into the upper storey. Top level keeps using `project.roof`.
 
 ## Other
 - `defaults.ts`: `createEmptyProject(name?)`, `createLevel`, `DEFAULT_MATERIALS`, `defaultMaterials()`, `defaultRoof()`, `isProjectEmpty(p)`, `openingDefaults(kind)`, `wallDefaults(levelHeight)`, constants `DEFAULT_EXTERIOR_THICKNESS` 0.25, `DEFAULT_WALL_THICKNESS` 0.2, `DEFAULT_INTERIOR_THICKNESS` 0.1. Material ids: mat-plaster, mat-brick, mat-timber, mat-concrete, mat-slate, mat-oak, mat-tile, mat-carpet, mat-glass.
