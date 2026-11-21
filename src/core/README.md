@@ -34,6 +34,7 @@ addLevel({name?, copyWallsFromBelow?}) => ID   // stacks on top, becomes active
 updateLevel(id, {name?,elevation?,height?,slabThickness?})
 deleteLevel(id)          // no-op for the last level; also removes its underlays
 setActiveLevel(id)
+moveLevel(levelId, dx, dy)   // translate a level's walls, rooms and underlays by (dx,dy) metres; one undo step
 addUnderlay(u /*Underlay minus id; levelId optional=active*/) => ID   updateUnderlay(id, patch)  deleteUnderlay(id)
 upsertMaterial(m)  setRoof(patch)
 undo() redo()

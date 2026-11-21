@@ -85,6 +85,8 @@ export interface Actions {
   /** No-op if it is the last level. */
   deleteLevel(id: ID): void;
   setActiveLevel(id: ID): void;
+  /** Translate a whole level (walls, rooms, underlays) by (dx, dy) metres. One undo step. */
+  moveLevel(levelId: ID, dx: number, dy: number): void;
   /* underlays / materials / roof */
   addUnderlay(u: Omit<Underlay, 'id' | 'levelId'> & { levelId?: ID }): ID;
   updateUnderlay(id: ID, patch: Partial<Omit<Underlay, 'id'>>): void;
@@ -441,6 +443,19 @@ export const useStore = create<Store>()((set, get) => {
         if (d.levels.length <= 1) return;
         d.levels = d.levels.filter((l) => l.id !== id);
         d.underlays = d.underlays.filter((u) => u.levelId !== id);
+      });
+    },
+    moveLevel(levelId, dx, dy) {
+      if (!isFinite(dx) || !isFinite(dy) || (dx === 0 && dy === 0)) return;
+      mutate((d) => {
+        const l = d.levels.find((x) => x.id === levelId);
+        if (!l) return;
+        for (const w of l.walls) {
+          w.start.x += dx; w.start.y += dy;
+          w.end.x += dx; w.end.y += dy;
+        }
+        for (const r of l.rooms) for (const p of r.polygon) { p.x += dx; p.y += dy; }
+        for (const u of d.underlays) if (u.levelId === levelId) { u.position.x += dx; u.position.y += dy; }
       });
     },
     setActiveLevel(id) {

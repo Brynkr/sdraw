@@ -107,7 +107,7 @@ export default function Toolbar() {
         <div className="tb-group">
           <Menu label="Import" title="Import a plan or sample" icon={<Ico d={ICONS.import} />} items={[
             { label: 'Image underlay (PNG / JPEG)...', onSelect: () => void importPlan('image') },
-            { label: 'PDF underlay...', onSelect: () => void importPlan('pdf') },
+            { label: 'PDF plan (auto-detect)...', onSelect: () => void importPlan('pdf') },
             { label: 'DXF drawing...', onSelect: () => void importPlan('dxf') },
             { label: 'Welcome / Samples...', onSelect: () => useStore.getState().setWelcomeOpen(true) },
             { divider: true, label: '', onSelect: () => {} },

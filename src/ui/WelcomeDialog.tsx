@@ -10,7 +10,7 @@ export default function WelcomeDialog() {
   const close = () => setWelcomeOpen(false);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !useDialogs.getState().confirm && !useDialogs.getState().dxf) close();
+      if (e.key === 'Escape' && !useDialogs.getState().confirm && !useDialogs.getState().dxf && !useDialogs.getState().pdfImport) close();
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -28,7 +28,7 @@ export default function WelcomeDialog() {
             </button>
           ))}
           <button className="card" onClick={() => { close(); void importPlan(); }}>
-            <strong>Import a plan</strong><span>PDF, image or DXF. Image and PDF plans are traced over after setting the scale.</span>
+            <strong>Import a plan</strong><span>PDF house plans are read automatically into a 3D model. Images and DXF files can be traced or imported.</span>
           </button>
           <button className="card" onClick={() => setWelcomeOpen(false)}>
             <strong>Start blank</strong><span>Draw a house from scratch.</span>

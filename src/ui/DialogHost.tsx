@@ -5,6 +5,7 @@ import { DXF_UNITS, dxfToWalls, guessDxfUnits, listDxfLayers, type DxfUnit } fro
 import { useDialogs } from './dialogs';
 import { NumField } from './fields';
 import { Toaster, toast, errorMessage } from './toast';
+import PdfImportDialog from './PdfImportDialog';
 
 function DxfDialog({ text, fileName }: { text: string; fileName: string }) {
   const close = useDialogs((s) => s.closeDxf);
@@ -127,8 +128,10 @@ export default function DialogHost() {
   const dxf = useDialogs((s) => s.dxf);
   const addLevel = useDialogs((s) => s.addLevel);
   const confirm = useDialogs((s) => s.confirm);
+  const pdfImport = useDialogs((s) => s.pdfImport);
   return (
     <>
+      {pdfImport && <PdfImportDialog state={pdfImport} />}
       {dxf && <DxfDialog text={dxf.text} fileName={dxf.fileName} />}
       {addLevel && <AddLevelDialog />}
       {confirm && <ConfirmDialog />}

@@ -104,6 +104,27 @@ describe('levels', () => {
   });
 });
 
+describe('moveLevel', () => {
+  it('moves walls, rooms and underlays of that level only, as one undo step', () => {
+    const l1 = S().doc.project.levels[0].id;
+    S().addWall({ start: { x: 0, y: 0 }, end: { x: 4, y: 0 } });
+    S().addRoom({ polygon: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }] });
+    const u = S().addUnderlay({ name: 'u', dataUrl: 'data:,', pixelWidth: 1, pixelHeight: 1, metersPerPixel: 1, position: { x: 1, y: 1 }, rotationDeg: 0, opacity: 1, visible: true });
+    const l2 = S().addLevel({ copyWallsFromBelow: true });
+    const before = S().doc.history.past.length;
+    S().moveLevel(l1, 0.5, -0.25);
+    expect(S().doc.history.past.length).toBe(before + 1);
+    const p = S().doc.project;
+    expect(p.levels[0].walls[0].start).toEqual({ x: 0.5, y: -0.25 });
+    expect(p.levels[0].walls[0].end).toEqual({ x: 4.5, y: -0.25 });
+    expect(p.levels[0].rooms[0].polygon[2]).toEqual({ x: 4.5, y: 2.75 });
+    expect(p.underlays.find((x) => x.id === u)!.position).toEqual({ x: 1.5, y: 0.75 });
+    expect(p.levels.find((l) => l.id === l2)!.walls[0].start).toEqual({ x: 0, y: 0 });
+    S().undo();
+    expect(S().doc.project.levels[0].walls[0].start).toEqual({ x: 0, y: 0 });
+  });
+});
+
 describe('history', () => {
   it('transactions produce one history entry', () => {
     const a = S().addWall({ start: { x: 0, y: 0 }, end: { x: 4, y: 0 } });

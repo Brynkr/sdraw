@@ -4,8 +4,10 @@ import { listSamples } from '../core/samples';
 import { ProjectParseError } from '../core/validate';
 import { getPlatform } from '../platform';
 import { deserializeProjectBytes, projectFileName, serializeProject } from '../io/projectFile';
-import { imageToUnderlay, mimeFromName } from '../io/image';
+import { imageToUnderlay, mimeFromName, stripExtension } from '../io/image';
 import { pdfToUnderlay } from '../io/pdf';
+import { buildProjectFromDetection, type DetectedView } from '../io/plandetect';
+import { PdfRenderer, detectInBrowser } from '../io/plandetect/browser';
 import { clearAutosave, readAutosave } from '../io/autosave';
 import { toast, errorMessage } from './toast';
 import { useDialogs, confirmDialog } from './dialogs';
@@ -138,7 +140,7 @@ export async function importPlan(only?: 'image' | 'pdf' | 'dxf'): Promise<void> 
     const f = await getPlatform().openFile({ accept, description: 'Plans' });
     if (!f) return;
     const ext = extOf(f.name);
-    if (ext === 'pdf') await addUnderlayFrom(() => pdfToUnderlay(f.name, f.data));
+    if (ext === 'pdf') await importPdf(f.name, f.data);
     else if (ext === 'dxf') {
       useDialogs.getState().openDxf(new TextDecoder('utf-8').decode(f.data), f.name);
     } else if (mimeFromName(f.name)) await addUnderlayFrom(() => imageToUnderlay(f.name, f.data));
@@ -146,4 +148,55 @@ export async function importPlan(only?: 'image' | 'pdf' | 'dxf'): Promise<void> 
   } catch (e) {
     toast.error(`Import failed: ${errorMessage(e)}`);
   }
+}
+
+/* ------------------------- PDF plan detection ------------------------- */
+
+/** Scan a PDF for floor plans and open the review dialog. */
+export async function importPdf(name: string, data: ArrayBuffer): Promise<void> {
+  const dlg = useDialogs.getState();
+  dlg.openPdfImport(name, data);
+  try {
+    const result = await detectInBrowser(data, (p) => {
+      if (useDialogs.getState().pdfImport?.data === data) useDialogs.getState().setPdfImport({ message: p.message });
+    });
+    const cur = useDialogs.getState().pdfImport;
+    if (!cur || cur.data !== data) return; // cancelled
+    useDialogs.getState().setPdfImport({ result, phase: result.views.length ? 'review' : 'empty' });
+  } catch (e) {
+    if (useDialogs.getState().pdfImport?.data === data) useDialogs.getState().setPdfImport({ phase: 'error', error: errorMessage(e) });
+  }
+}
+
+/** Build the 3D project from the reviewed views (bottom -> top). */
+export async function createFromDetection(views: DetectedView[], wallHeight: number): Promise<void> {
+  const dlg = useDialogs.getState();
+  const cur = dlg.pdfImport;
+  if (!cur?.result || !views.length) return;
+  if (!(await confirmDiscard())) return;
+  dlg.setPdfImport({ phase: 'building', message: 'Building the 3D model...' });
+  const renderer = new PdfRenderer(cur.data);
+  try {
+    let underlays;
+    try { underlays = await renderer.underlays(views); } catch { underlays = undefined; toast.info('Could not render the plan images; the model has no tracing underlays.'); }
+    const project = buildProjectFromDetection(cur.result, { viewIds: views.map((v) => v.id) }, { projectName: stripExtension(cur.name), wallHeight, underlays });
+    st().loadProject(project);
+    st().setWelcomeOpen(false);
+    dlg.closePdfImport();
+    if (st().ui.viewMode === '3d') st().setViewMode('split');
+    setTimeout(() => { getViewer()?.fit(); window.dispatchEvent(new Event('hr:fit-plan')); }, 200);
+    const n = (f: (l: (typeof project.levels)[number]) => number) => project.levels.reduce((s, l) => s + f(l), 0);
+    toast.success(`Created ${project.levels.length} level${project.levels.length === 1 ? '' : 's'}: ${n((l) => l.walls.length)} walls, ${n((l) => l.openings.length)} openings, ${n((l) => l.rooms.length)} rooms. Check the result against the underlay; use "Move level" if a floor is misaligned.`);
+  } catch (e) {
+    dlg.setPdfImport({ phase: 'review' });
+    toast.error(`Could not create the model: ${errorMessage(e)}`);
+  } finally {
+    renderer.destroy();
+  }
+}
+
+/** The manual route: one PDF page as a tracing underlay, then calibrate. */
+export async function pdfUnderlayInstead(name: string, data: ArrayBuffer, page: number): Promise<void> {
+  useDialogs.getState().closePdfImport();
+  await addUnderlayFrom(() => pdfToUnderlay(name, data, page));
 }

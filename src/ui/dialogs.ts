@@ -1,9 +1,23 @@
 import { create } from 'zustand';
+import type { DetectionResult } from '../io/plandetect';
 
 export interface ConfirmOptions { title: string; message: string; confirmLabel?: string; danger?: boolean }
 interface ConfirmState extends ConfirmOptions { resolve: (ok: boolean) => void }
 
+export interface PdfImportState {
+  name: string;
+  data: ArrayBuffer;
+  phase: 'scanning' | 'review' | 'empty' | 'building' | 'error';
+  message: string;
+  result: DetectionResult | null;
+  error?: string;
+}
+
 interface DialogStore {
+  pdfImport: PdfImportState | null;
+  openPdfImport(name: string, data: ArrayBuffer): void;
+  setPdfImport(patch: Partial<PdfImportState>): void;
+  closePdfImport(): void;
   dxf: { text: string; fileName: string } | null;
   addLevel: boolean;
   confirm: ConfirmState | null;
@@ -13,6 +27,10 @@ interface DialogStore {
 }
 
 export const useDialogs = create<DialogStore>((set) => ({
+  pdfImport: null,
+  openPdfImport: (name, data) => set({ pdfImport: { name, data, phase: 'scanning', message: 'Scanning sheets...', result: null } }),
+  setPdfImport: (patch) => set((s) => (s.pdfImport ? { pdfImport: { ...s.pdfImport, ...patch } } : s)),
+  closePdfImport: () => set({ pdfImport: null }),
   dxf: null,
   addLevel: false,
   confirm: null,

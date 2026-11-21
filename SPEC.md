@@ -295,8 +295,26 @@ Phase 2 agents may only touch files in their folders. If they need a change to `
 11. Save, start a new project, reopen the saved file: everything matches.
 12. Export PNG and GLB; the GLB opens in a standard glTF viewer.
 
-## 11. Roadmap after the MVP
-- Automatic wall detection from images/PDF (vision model or classical line detection), with tracing as the fallback
+## 11. Automatic plan detection from PDF (v0.2)
+
+Most house plans arrive as a multi-sheet PDF exported from CAD, with vector linework and a title block on each sheet. The importer reads that vector data directly instead of guessing from pixels.
+
+**Pipeline** (all pure TypeScript in `src/io/plandetect/`, fed by pdf.js):
+1. **Extract:** for each page, walk the pdf.js operator list while tracking the transform stack, and collect page-space line segments, filled polygons, curves (arcs), dash state, line width and colours. Text items come with positions.
+2. **Classify sheets:** score each page by its title text. "FLOOR PLAN(S)" scores high; "FRAMING", "FOUNDATION", "MIDFLOOR", "ROOF", "DRAINAGE", "SITE", "ELEVATION", "SECTION", "BRACING" and "SCHEDULE" sheets are excluded. Read the scale from the title block (`1:100`, `1:50`, …). Real metres = pt × 0.0254 / 72 × scale.
+3. **Find plan views:** a sheet may hold several plans, such as GROUND FLOOR and FIRST FLOOR side by side. Cluster the wall linework into spatially separate groups, discard small groups (legends, keys, swatches), and name each group from the nearest view-title text (e.g. "GROUND FLOOR").
+4. **Walls:** only solid (not dashed) linework is used. Find pairs of parallel segments 70–450 mm apart (real) that overlap, or long thin filled polygons. Each becomes a wall centreline with that thickness. Collinear pieces are merged, nearby endpoints joined, and T- and L-junctions closed. Furniture and fixtures are rejected by thickness, length and fill rules.
+5. **Openings:** gaps along a wall line up to 3.5 m wide, bounded by wall ends. A swing arc near the gap makes it a door; thin parallel lines across the gap make it a window. Joinery tags near the gap ("W-03 1,200 x 1,800", "D-03 2,000 x 2,000") set the width and height. A door-width label such as "760" sets the door width.
+6. **Rooms:** for room-name text (followed by an area like "9.60 m²"), flood-fill a rasterised wall mask (5 cm cells, openings closed) from the label. Trace and simplify the region into a polygon. If the fill leaks outside the building, no room is made.
+7. **Levels:** each plan view becomes a level, ordered ground → first → second (by its title, else left to right). Upper levels are aligned to the level below by testing bounding-box edge alignments and choosing the one with the most exterior-wall overlap. The default wall height is 2.4 m.
+8. **Result:** a new project with walls, openings and rooms per level, plus the matching PDF region as a calibrated underlay on each level so the user can compare it against the source and fix things.
+
+**UI:** importing a PDF runs detection with a progress indicator, then opens a **review dialog**. It lists each detected plan (sheet, view title, scale, counts of walls/doors/windows/rooms) with a thumbnail and a checkbox, plus the level order and default wall height. "Create 3D model" builds the project. "Use as tracing underlay instead" keeps the manual path. If nothing is detected (e.g. a scanned or raster PDF), the dialog says so and offers page selection for a tracing underlay. A "Move level" tool lets the user nudge a level's alignment.
+
+**Limits for v0.2:** only vector PDFs; scanned/raster plans fall back to tracing. Curved walls, stairs and roof shape are not detected (the roof defaults to gable).
+
+## 12. Roadmap
+- Raster/scanned plan detection (classical line detection or a vision model)
 - Stairs, curved walls, hip roofs, roof per level, terraces
 - Furniture and fixtures library, drag-and-drop
 - Measurements and dimension annotations, printable plan sheets

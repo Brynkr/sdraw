@@ -27,6 +27,7 @@ If packaging fails on code signing, set `CSC_IDENTIFY_AUTO_DISCOVERY=false`.
 
 ## Features
 
+- Automatic plan detection from PDF: Import > PDF plan (auto-detect) scans every sheet of a CAD-exported PDF, finds the floor-plan sheet and its plan views (for example GROUND FLOOR and FIRST FLOOR side by side), reads the drawing scale from the title block, and builds levels with walls, doors, windows (sizes from tags such as `W-03 1,200 x 1,800`) and rooms (from room labels). A review dialog shows each candidate with a thumbnail so you can include/exclude views, reorder levels and set the wall height; the matching PDF region is kept as a calibrated underlay on each level. Levels > Move level... shifts a level to fix alignment. If nothing is detected you can still use any PDF page as a tracing underlay.
 - Load: new project, `.house.json` projects, two bundled samples (bungalow, two-storey family house), PNG/JPEG/PDF underlays with scale calibration, DXF import (units, layers, thickness, height).
 - 3D: free orbit/pan/zoom, view presets (Top, Front, Back, Left, Right, Iso, Fit), auto-rotate, roof toggle, level cutaway, first-person walk mode, click to select walls/openings/rooms, sun with shadows.
 - 2D plan editor: pan/zoom, grid, snapping, wall / door / window / room tools, drag walls and endpoints, calibration of underlays.
@@ -54,7 +55,7 @@ Sample DXF: `samples/test-plan.dxf` (10 m x 8 m outline on layer WALLS, two inte
 6. In 2D press `W`, click twice to draw a wall (Esc ends the chain); it shows in 3D at once. Press `V`, drag the wall, change its height in Properties, press `D` and click on the wall for a door, `N` for a window. Press `Ctrl+Z` several times, then `Ctrl+Y`.
 7. Select a wall and change its material colour; select a room and change its floor material.
 8. In Levels click "+ Add", keep "Copy walls from the level below", Add. A second storey stacks in 3D and the roof moves to the top. Draw an extra wall on it.
-9. Image plan: Import > Image underlay, pick a PNG floor plan. Click two points of known distance on it, type the real distance (for example `3.2`) and Apply. Trace three walls with the wall tool. For a PDF use Import > PDF underlay (page 1 is rendered) and calibrate the same way. Adjust opacity/visibility in the underlay panel.
+9. Image plan: Import > Image underlay, pick a PNG floor plan. Click two points of known distance on it, type the real distance (for example `3.2`) and Apply. Trace three walls with the wall tool. For a PDF use Import > PDF plan (auto-detect); the review dialog also offers "Use as tracing underlay instead" with a page picker, which you calibrate the same way. Adjust opacity/visibility in the underlay panel.
 10. DXF: File > New (confirm discard if asked), Import > DXF drawing, pick `samples/test-plan.dxf`. Units should read Millimetres; keep all layers; Import. The outline should measure 10 m by 8 m (check with the scale bar and wall length in Properties).
 11. Save (Ctrl+S; web downloads a `.house.json`). Choose New, then Open the saved file; everything matches. Reload the page: the Welcome card offers "Restore last session".
 12. Export > PNG screenshot and Export > GLB 3D model. Open the GLB in any glTF viewer (for example https://gltf-viewer.donmccurdy.com); no orange selection tint should be present.
@@ -62,7 +63,8 @@ Sample DXF: `samples/test-plan.dxf` (10 m x 8 m outline on layer WALLS, two inte
 
 ## Known limitations
 
-- No automatic wall detection from images or PDFs; plans are traced by hand.
+- Automatic detection works on vector (CAD-exported) PDFs only. Scanned or photographed plans, and image files, are traced by hand.
+- PDF detection reads straight walls only; curved walls, stairs and roof shape are not detected (the roof defaults to a gable). Furniture, fixtures and unusual drawing conventions can produce stray or missing walls; open plan areas become one room named after all its labels; wall thickness is what is drawn (about 0.09 to 0.14 m in the NZ framing plans we tested). Upper floors are aligned to the level below by wall overlap and may need Move level. Always check the result against the underlay.
 - Only gable and flat roofs, one roof for the whole house (on the topmost level with walls); no stairs, curved walls or furniture.
 - Walls are plain boxes around openings (no mitred corners); "copy walls" does not copy openings.
 - Walk mode collides with the active level only. Pointer lock needs a click in the 3D view.

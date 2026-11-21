@@ -14,8 +14,8 @@ const MAX_DIM = 6000; // px, keeps memory and localStorage sane
 /** 1 PDF point = 1/72 in = 0.3528 mm on paper; at an assumed 1:100 scale that is 0.03528 m of house. */
 const METRES_PER_POINT_AT_1_100 = (25.4 / 72 / 1000) * 100;
 
-/** Render page 1 of a PDF to a PNG underlay. */
-export async function pdfToUnderlay(name: string, data: ArrayBuffer): Promise<NewUnderlay> {
+/** Render one page (default: page 1) of a PDF to a PNG underlay. */
+export async function pdfToUnderlay(name: string, data: ArrayBuffer, pageNumber = 1): Promise<NewUnderlay> {
   ensureWorker();
   const task = pdfjs.getDocument({ data: new Uint8Array(data.slice(0)) });
   let doc;
@@ -27,7 +27,7 @@ export async function pdfToUnderlay(name: string, data: ArrayBuffer): Promise<Ne
     throw new Error(`Could not open this PDF (${msg}).`);
   }
   try {
-    const page = await doc.getPage(1);
+    const page = await doc.getPage(Math.min(Math.max(1, Math.round(pageNumber)), doc.numPages));
     const base = page.getViewport({ scale: 1 });
     let scale = RENDER_DPI / 72;
     scale = Math.min(scale, MAX_DIM / Math.max(base.width, base.height));

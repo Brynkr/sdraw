@@ -65,8 +65,82 @@ export function NumField({ label, value, onCommit, min = -Infinity, max = Infini
           }}
         />
         {unit && <span className="unit">{unit}</span>}
+        {!readOnly && (
+          <Stepper
+            label={label}
+            disabled={disabled}
+            onStep={(dir) => {
+              const n = Number(text.replace(',', '.'));
+              const base = isFinite(n) && text.trim() !== '' ? n : value;
+              const c = Math.min(max, Math.max(min, Number((base + dir * step).toFixed(Math.max(decimals, 4)))));
+              setText(fmt(c, decimals));
+              setBad(false);
+              if (Math.abs(c - value) > 1e-9) onCommit(c);
+            }}
+          />
+        )}
       </span>
     </label>
+  );
+}
+
+/**
+ * Up/down arrow buttons for a number field. A click steps once; holding repeats.
+ * A hold is grouped into one undo step with a store transaction.
+ */
+function Stepper({ label, disabled, onStep }: { label: string; disabled?: boolean; onStep: (dir: 1 | -1) => void }) {
+  const timer = useRef<number | null>(null);
+  const stepRef = useRef(onStep);
+  stepRef.current = onStep;
+
+  const stop = () => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+      useStore.getState().commitTransaction();
+    }
+  };
+  useEffect(() => stop, []);
+
+  const start = (dir: 1 | -1) => (e: React.PointerEvent) => {
+    if (disabled || e.button !== 0) return;
+    e.preventDefault(); // keep focus where it is
+    stop();
+    useStore.getState().beginTransaction();
+    stepRef.current(dir);
+    const repeat = (delay: number) => {
+      timer.current = window.setTimeout(() => {
+        stepRef.current(dir);
+        repeat(60);
+      }, delay);
+    };
+    repeat(400);
+  };
+
+  const btn = (dir: 1 | -1) => (
+    <button
+      type="button"
+      tabIndex={-1}
+      className="stepper-btn"
+      disabled={disabled}
+      aria-label={`${dir > 0 ? 'Increase' : 'Decrease'} ${label}`}
+      title={dir > 0 ? 'Increase' : 'Decrease'}
+      onPointerDown={start(dir)}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+    >
+      <svg viewBox="0 0 10 6" aria-hidden="true">
+        <path d={dir > 0 ? 'M1 5 L5 1 L9 5' : 'M1 1 L5 5 L9 1'} />
+      </svg>
+    </button>
+  );
+
+  return (
+    <span className="stepper">
+      {btn(1)}
+      {btn(-1)}
+    </span>
   );
 }
 
