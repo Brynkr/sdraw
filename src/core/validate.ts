@@ -1,4 +1,4 @@
-import type { Level, Material, Opening, Project, Room, RoofSettings, Underlay, Vec2, Wall } from './model';
+import type { BoundaryPoint, FenceSpec, SiteSettings, Level, Material, Opening, PlanRect, Project, Room, RoofSettings, Underlay, Vec2, Wall } from './model';
 import {
   DEFAULT_FLOOR_MATERIAL_ID,
   DEFAULT_ROOF_MATERIAL_ID,
@@ -12,6 +12,7 @@ import {
   openingDefaults,
 } from './defaults';
 import { newId } from './ids';
+import { DEFAULT_FENCE, FENCE_HEIGHT_MAX, FENCE_HEIGHT_MIN, fenceDefaultHeight, isFenceType } from './site';
 import { clampOpening, ensureCCW, wallLength } from './geometry';
 
 export interface ValidationResult { project: Project; warnings: string[] }
@@ -116,10 +117,20 @@ export function validateProject(input: unknown): ValidationResult {
       const lr = lv.lowerRoof;
       const t = lr.type;
       level.lowerRoof = {
-        type: t === 'none' || t === 'flat' || t === 'gable' || t === 'skillion' || t === 'auto' ? t : 'auto',
+        type: t === 'none' || t === 'flat' || t === 'gable' || t === 'hip' || t === 'skillion' || t === 'auto' ? t : 'auto',
         pitchDeg: num(lr.pitchDeg, 15, 1, 80),
       };
       if (typeof lr.materialId === 'string') level.lowerRoof.materialId = matOr(lr.materialId, DEFAULT_ROOF_MATERIAL_ID, `${lname} lower roof`);
+    }
+    if (isObj(lv.roofOutline) && Array.isArray(lv.roofOutline.rects)) {
+      const rects: PlanRect[] = [];
+      for (const r of lv.roofOutline.rects.slice(0, 40)) {
+        if (!isObj(r)) continue;
+        const rect = { x0: num(r.x0, NaN), y0: num(r.y0, NaN), x1: num(r.x1, NaN), y1: num(r.y1, NaN) };
+        if (rect.x1 > rect.x0 && rect.y1 > rect.y0) rects.push(rect);
+      }
+      if (rects.length) level.roofOutline = { rects, overhang: num(lv.roofOutline.overhang, 0.3, 0, 5) };
+      else warnings.push(`${lname}: the roof outline is invalid and was skipped.`);
     }
     const wallIds = new Set<string>();
     (Array.isArray(lv.walls) ? lv.walls : []).forEach((wv, wi) => {
@@ -215,12 +226,30 @@ export function validateProject(input: unknown): ValidationResult {
   const rr = isObj(input.roof) ? input.roof : {};
   const rd = defaultRoof();
   const roof: RoofSettings = {
-    type: rr.type === 'none' || rr.type === 'flat' || rr.type === 'gable' ? rr.type : isObj(input.roof) ? rd.type : 'none',
+    type: rr.type === 'none' || rr.type === 'flat' || rr.type === 'gable' || rr.type === 'hip' ? rr.type : isObj(input.roof) ? rd.type : 'none',
     pitchDeg: num(rr.pitchDeg, rd.pitchDeg, 1, 80),
     overhang: num(rr.overhang, rd.overhang, 0, 5),
     materialId: matOr(rr.materialId, DEFAULT_ROOF_MATERIAL_ID, 'Roof'),
     ridgeAxis: rr.ridgeAxis === 'x' || rr.ridgeAxis === 'y' || rr.ridgeAxis === 'auto' ? rr.ridgeAxis : 'auto',
   };
+
+  let site: SiteSettings | undefined;
+  if (isObj(input.site)) {
+    const fence = (v: unknown): FenceSpec | null =>
+      isObj(v) && isFenceType(v.type)
+        ? { type: v.type, height: num(v.height, fenceDefaultHeight(v.type), FENCE_HEIGHT_MIN, FENCE_HEIGHT_MAX) }
+        : null;
+    const boundary: BoundaryPoint[] = [];
+    for (const pv of Array.isArray(input.site.boundary) ? input.site.boundary : []) {
+      const p: BoundaryPoint | null = vec(pv);
+      if (!p) continue;
+      const own = isObj(pv) ? fence(pv.fence) : null;
+      boundary.push(own ? { ...p, fence: own } : p);
+    }
+    if (boundary.length >= 3) {
+      site = { boundary, showLine: bool(input.site.showLine, true), fence: fence(input.site.fence) ?? { ...DEFAULT_FENCE } };
+    } else warnings.push('The land boundary has fewer than three valid corners and was skipped.');
+  }
 
   const now = new Date().toISOString();
   const meta = isObj(input.meta) ? input.meta : {};
@@ -231,6 +260,7 @@ export function validateProject(input: unknown): ValidationResult {
     materials,
     underlays,
     roof,
+    ...(site ? { site } : {}),
     meta: { createdAt: str(meta.createdAt, now), modifiedAt: str(meta.modifiedAt, now) },
   };
   return { project, warnings };

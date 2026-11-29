@@ -1,4 +1,5 @@
-import type { Level, Opening, Project, Vec2, Wall } from './model';
+import type { Level, Opening, PlanRect, Project, RoofOutline, Vec2, Wall } from './model';
+import { hipFaces, type HipFace } from './hip';
 
 export const EPS = 1e-6;
 /** Endpoints closer than this (m) are considered joined. */
@@ -457,14 +458,14 @@ export function triangulatePolygon(poly: Vec2[]): [number, number, number][] {
 /* ------------------------------------------------------------------ */
 
 export interface RoofGeometry {
-  type: 'flat' | 'gable';
+  type: 'flat' | 'gable' | 'hip';
   /** flat xyz triples in world space (X, Y up, Z). Faces do not share vertices, so computeVertexNormals() gives flat shading. */
   positions: number[];
   /** triangle indices into positions/3 */
   indices: number[];
   /** Y of the wall tops the roof sits on */
   baseY: number;
-  /** gable only */
+  /** gable: Y of the ridge; hip: highest point */
   ridgeY?: number;
   ridgeAxis?: 'x' | 'y';
   /** gable only: first index (into `indices`) of the gable-end triangles; indices before it are roof planes. The viewer renders the end triangles with the wall material. */
@@ -482,16 +483,50 @@ export class MeshBuilder {
   indices: number[] = [];
   /** Add a convex planar polygon; winding is fixed so the face normal points toward `outward`. */
   face(pts: [number, number, number][], outward: [number, number, number]) {
-    const [a, b, c] = pts;
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    // Newell's method: stays correct when some neighbouring points are collinear
+    const n = [0, 0, 0];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+      n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+      n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+    }
     const flip = n[0] * outward[0] + n[1] * outward[1] + n[2] * outward[2] < 0;
     const ordered = flip ? [...pts].reverse() : pts;
     const base = this.positions.length / 3;
     for (const p of ordered) this.positions.push(p[0], p[1], p[2]);
     for (let i = 1; i < ordered.length - 1; i++) this.indices.push(base, base + i, base + i + 1);
   }
+}
+
+/** Area under a level's roof: the outline from the drawings, else the walls' bounding box grown by `overhang`. */
+export function roofFootprint(level: Level, overhang: number): RoofOutline | null {
+  if (level.roofOutline?.rects.length) return level.roofOutline;
+  const b = bboxOfLevel(level);
+  if (!b) return null;
+  return { rects: [{ x0: b.min.x - overhang, y0: b.min.y - overhang, x1: b.max.x + overhang, y1: b.max.y + overhang }], overhang };
+}
+
+export function boundsOfRects(rects: PlanRect[]): BBox {
+  return {
+    min: { x: Math.min(...rects.map((r) => r.x0)), y: Math.min(...rects.map((r) => r.y0)) },
+    max: { x: Math.max(...rects.map((r) => r.x1)), y: Math.max(...rects.map((r) => r.y1)) },
+  };
+}
+
+/** Adds hip roof faces to a mesh with the eaves at `eaveY`; returns the highest Y added. */
+export function addHipFaces(mb: MeshBuilder, faces: HipFace[], eaveY: number): number {
+  let top = eaveY;
+  for (const f of faces) {
+    mb.face(
+      f.points.map((p, i): [number, number, number] => {
+        top = Math.max(top, eaveY + f.rise[i]);
+        return [p.x, eaveY + f.rise[i], p.y];
+      }),
+      [f.out.x * 0.3, 1, f.out.y * 0.3],
+    );
+  }
+  return top;
 }
 
 /** Roof geometry for the top level, or null when type is 'none' / the house has no walls. */
@@ -525,6 +560,14 @@ export function computeRoofGeometry(project: Project): RoofGeometry | null {
     mb.face([P(min.x, min.y, y0), P(min.x, max.y, y0), P(min.x, max.y, y1), P(min.x, min.y, y1)], [-1, 0, 0]);
     mb.face([P(max.x, min.y, y0), P(max.x, max.y, y0), P(max.x, max.y, y1), P(max.x, min.y, y1)], [1, 0, 0]);
     return { type: 'flat', positions: mb.positions, indices: mb.indices, baseY, wallBox, roofBox };
+  }
+
+  if (roof.type === 'hip') {
+    const { rects, overhang } = roofFootprint(top, ov)!;
+    const tan = Math.tan((clamp(roof.pitchDeg, 1, 80) * Math.PI) / 180);
+    const eaveY = baseY - overhang * tan;
+    const ridgeY = addHipFaces(mb, hipFaces(rects, tan), eaveY);
+    return { type: 'hip', positions: mb.positions, indices: mb.indices, baseY, ridgeY, wallBox, roofBox: boundsOfRects(rects) };
   }
 
   // gable

@@ -11,7 +11,7 @@ export default function RoofMaterialsPanel() {
   const materials = useStore((s) => s.doc.project.materials);
   const sel = useStore((s) => s.ui.selection);
   const levels = useStore((s) => s.doc.project.levels);
-  const { setRoof, setLevelLowerRoof, upsertMaterial, updateWall, updateRoom } = useStore.getState();
+  const { setRoof, setLevelLowerRoof, clearRoofOutlines, upsertMaterial, updateWall, updateRoom } = useStore.getState();
   const [chosen, setChosen] = useState<string | null>(null);
   const mats = Object.values(materials);
   const chosenMat = chosen ? materials[chosen] : undefined;
@@ -30,13 +30,21 @@ export default function RoofMaterialsPanel() {
       <h3>Roof</h3>
       <label className="field"><span className="field-label">Type</span>
         <select value={roof.type} aria-label="Roof type" onChange={(e) => setRoof({ type: e.target.value as typeof roof.type })}>
-          <option value="none">None</option><option value="flat">Flat</option><option value="gable">Gable</option>
+          <option value="none">None</option><option value="flat">Flat</option><option value="gable">Gable</option><option value="hip">Hip</option>
         </select>
       </label>
-      {roof.type === 'gable' && <NumField label="Pitch" unit="°" value={roof.pitchDeg} min={5} max={70} step={1} decimals={0} onCommit={(v) => setRoof({ pitchDeg: v })} />}
+      {(roof.type === 'gable' || roof.type === 'hip') && <NumField label="Pitch" unit="°" value={roof.pitchDeg} min={5} max={70} step={1} decimals={1} onCommit={(v) => setRoof({ pitchDeg: v })} />}
+      {roof.type === 'hip' && levels.some((l) => l.roofOutline) && (
+        <p className="note">
+          Eaves follow the outline read from the drawing, so the overhang setting does not apply to those floors.{' '}
+          <button onClick={() => clearRoofOutlines()} title="Hip roofs will follow the walls plus the overhang instead">Use walls instead</button>
+        </p>
+      )}
       {roof.type !== 'none' && (
         <>
-          <NumField label="Overhang" value={roof.overhang} min={0} max={2} onCommit={(v) => setRoof({ overhang: v })} />
+          {!(roof.type === 'hip' && levels.every((l) => l.walls.length === 0 || l.roofOutline)) && (
+            <NumField label="Overhang" value={roof.overhang} min={0} max={2} onCommit={(v) => setRoof({ overhang: v })} />
+          )}
           {roof.type === 'gable' && (
             <label className="field"><span className="field-label">Ridge axis</span>
               <select value={roof.ridgeAxis} aria-label="Ridge axis" onChange={(e) => setRoof({ ridgeAxis: e.target.value as typeof roof.ridgeAxis })}>
@@ -53,17 +61,18 @@ export default function RoofMaterialsPanel() {
           {levels.map((l, i) => {
             if (!hasUncovered(levels, i)) return null;
             const type = l.lowerRoof?.type ?? 'auto';
-            const pitch = l.lowerRoof?.pitchDeg ?? (type === 'gable' ? roof.pitchDeg : 15);
+            const likeMain = type === 'gable' || type === 'hip' || (type === 'auto' && roof.type === 'hip');
+            const pitch = l.lowerRoof?.pitchDeg ?? (likeMain ? roof.pitchDeg : 15);
             return (
               <div key={l.id}>
                 <label className="field"><span className="field-label">{l.name}</span>
                   <select value={type} aria-label={`Lower roof type, ${l.name}`} onChange={(e) => setLevelLowerRoof(l.id, { type: e.target.value as LowerRoofSettings['type'] })}>
                     <option value="auto">Auto</option><option value="none">None</option><option value="flat">Flat</option>
-                    <option value="gable">Gable</option><option value="skillion">Skillion</option>
+                    <option value="gable">Gable</option><option value="hip">Hip</option><option value="skillion">Skillion</option>
                   </select>
                 </label>
-                {(type === 'auto' || type === 'gable' || type === 'skillion') && (
-                  <NumField label="Pitch" unit="°" value={pitch} min={5} max={70} step={1} decimals={0} onCommit={(v) => setLevelLowerRoof(l.id, { pitchDeg: v })} />
+                {type !== 'none' && type !== 'flat' && (
+                  <NumField label="Pitch" unit="°" value={pitch} min={5} max={70} step={1} decimals={1} onCommit={(v) => setLevelLowerRoof(l.id, { pitchDeg: v })} />
                 )}
               </div>
             );

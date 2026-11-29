@@ -24,12 +24,15 @@ export default function Overlay({ empty, levelCount }: { empty: boolean; levelCo
   const autoRotate = useStore((s) => s.ui.autoRotate);
   const walkMode = useStore((s) => s.ui.walkMode);
   const showRoof = useStore((s) => s.ui.showRoof);
+  const showSite = useStore((s) => s.ui.showSite);
+  const hasSite = useStore((s) => !!s.doc.project.site);
   const cutaway = useStore((s) => s.ui.levelCutaway);
   const levelNames = useStore((s) => s.doc.project.levels.map((l) => l.name).join('\u0001'));
   const setAutoRotate = useStore((s) => s.setAutoRotate);
   const setWalkMode = useStore((s) => s.setWalkMode);
   const setShowRoof = useStore((s) => s.setShowRoof);
   const setLevelCutaway = useStore((s) => s.setLevelCutaway);
+  const setShowSite = useStore((s) => s.setShowSite);
   const names = levelNames.split('\u0001');
 
   return (
@@ -46,6 +49,11 @@ export default function Overlay({ empty, levelCount }: { empty: boolean; levelCo
         <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
           <input type="checkbox" checked={showRoof} onChange={(e) => setShowRoof(e.target.checked)} /> Roof
         </label>
+        {hasSite && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+            <input type="checkbox" checked={showSite} onChange={(e) => setShowSite(e.target.checked)} /> Boundary
+          </label>
+        )}
         <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
           Levels
           <select

@@ -16,6 +16,8 @@ import { clampOffset, hitTest, hitWallHandle, placeOpening } from './hit';
 import { calibrateUnderlay, parseDistance } from './calibration';
 import { OpeningSymbol, PlanLayer } from './PlanLayer';
 import UnderlayPanel from './UnderlayPanel';
+import { BoundaryLayer } from './BoundaryLayer';
+import { hitBoundaryPoint, hitBoundarySide, orthoPoint } from './boundary';
 
 const RULER = 18;
 const ACCENT = '#2f6fed';
@@ -25,7 +27,15 @@ type Drag =
   | { type: 'wall'; id: ID; origStart: Vec2; down: Vec2; sx: number; sy: number; started: boolean }
   | { type: 'endpoint'; id: ID; which: 'start' | 'end'; other: Vec2; walls: Wall[]; sx: number; sy: number; started: boolean }
   | { type: 'opening'; id: ID; sx: number; sy: number; started: boolean }
+  | { type: 'corner'; index: number; sx: number; sy: number; started: boolean }
   | { type: 'underlay'; id: ID; orig: Vec2; down: Vec2; sx: number; sy: number; started: boolean };
+
+function pointsBBox(pts: Vec2[]): BBox {
+  return {
+    min: { x: Math.min(...pts.map((p) => p.x)), y: Math.min(...pts.map((p) => p.y)) },
+    max: { x: Math.max(...pts.map((p) => p.x)), y: Math.max(...pts.map((p) => p.y)) },
+  };
+}
 
 function underlayCorners(u: Underlay): Vec2[] {
   const w = u.pixelWidth * u.metersPerPixel, h = u.pixelHeight * u.metersPerPixel;
@@ -76,6 +86,8 @@ export default function PlanEditor2D() {
   const [chain, setChain] = useState<Vec2[]>([]);
   const [roomPts, setRoomPts] = useState<Vec2[]>([]);
   const [calPts, setCalPts] = useState<Vec2[]>([]);
+  const [cornerPts, setCornerPts] = useState<Vec2[]>([]);
+  const site = project.site;
   const [calText, setCalText] = useState('');
   const [hint, setHint] = useState<{ text: string; warn: boolean } | null>(null);
   const [moveId, setMoveId] = useState<ID | null>(null);
@@ -110,7 +122,8 @@ export default function PlanEditor2D() {
   const contentBBox = useCallback((): BBox | null => {
     const lb = level ? bboxOfLevel(level) : null;
     const ub = underlayBBox(levelUnderlays.filter((u) => u.visible));
-    return mergeBBox(lb, ub) ?? bboxOfProject(project);
+    const sb = project.site ? pointsBBox(project.site.boundary) : null;
+    return mergeBBox(mergeBBox(lb, ub), sb) ?? bboxOfProject(project);
   }, [level, levelUnderlays, project]);
   const fit = useCallback(() => setView(fitView(contentBBox(), size.w, size.h)), [contentBBox, size.w, size.h, setView]);
   const latest = useRef({ fit, contentBBox });
@@ -139,9 +152,9 @@ export default function PlanEditor2D() {
 
   /* ---------- reset local state on tool / level change ---------- */
   useEffect(() => {
-    setChain([]); setRoomPts([]); setCalPts([]); setCalText('');
+    setChain([]); setRoomPts([]); setCalPts([]); setCalText(''); setCornerPts([]);
   }, [tool, level?.id, calId]);
-  useEffect(() => { if (tool === 'wall' || tool === 'room' || tool === 'calibrate') setMoveId(null); }, [tool]);
+  useEffect(() => { if (tool === 'wall' || tool === 'room' || tool === 'boundary' || tool === 'calibrate') setMoveId(null); }, [tool]);
 
   /* ---------- wheel zoom ---------- */
   useEffect(() => {
@@ -173,6 +186,11 @@ export default function PlanEditor2D() {
     if (tool === 'room') {
       return resolveSnap(raw, { walls, scale, enabled: snapEnabled, extraPoints: roomPts });
     }
+    if (tool === 'boundary') {
+      let p = snapEnabled ? snapToGrid(raw) : raw;
+      if (shift && cornerPts.length) p = orthoPoint(cornerPts[cornerPts.length - 1], p);
+      return { point: p, kind: snapEnabled ? 'grid' : 'none' };
+    }
     return { point: raw, kind: 'none' };
   };
 
@@ -190,8 +208,16 @@ export default function PlanEditor2D() {
   };
 
   /* ---------- keyboard (editor-local) ---------- */
-  const keyCtx = useRef({ tool, chain, roomPts, moveId });
-  keyCtx.current = { tool, chain, roomPts, moveId };
+  const keyCtx = useRef({ tool, chain, roomPts, cornerPts, moveId });
+  keyCtx.current = { tool, chain, roomPts, cornerPts, moveId };
+  const finishBoundaryRef = useRef<() => void>(() => {});
+  finishBoundaryRef.current = () => {
+    if (cornerPts.length < 3) return;
+    const st = useStore.getState();
+    st.addBoundary(cornerPts);
+    st.setTool('select');
+    setCornerPts([]);
+  };
   const finishRoomRef = useRef<() => void>(() => {});
   finishRoomRef.current = () => {
     if (roomPts.length < 3) return;
@@ -215,11 +241,14 @@ export default function PlanEditor2D() {
         const st = useStore.getState();
         if (c.tool === 'wall' && c.chain.length) setChain([]);
         else if (c.tool === 'room' && c.roomPts.length) setRoomPts([]);
+        else if (c.tool === 'boundary' && c.cornerPts.length) setCornerPts([]);
         else if (c.tool === 'calibrate') { setCalPts([]); setCalText(''); st.startCalibration(null); }
         else if (c.moveId) setMoveId(null);
         else st.clearSelection();
       } else if (e.key === 'Enter' && c.tool === 'room') {
         finishRoomRef.current();
+      } else if (e.key === 'Enter' && c.tool === 'boundary') {
+        finishBoundaryRef.current();
       }
     };
     const up = (e: KeyboardEvent) => { if (e.code === 'Space') { spaceRef.current = false; setSpaceDown(false); } };
@@ -267,8 +296,21 @@ export default function PlanEditor2D() {
         return;
       }
     }
+    // boundary corners are draggable while one of its sides is selected
+    if (site && sel.kind === 'boundary') {
+      const index = hitBoundaryPoint(site.boundary, raw, 9 / k);
+      if (index !== null) {
+        dragRef.current = { type: 'corner', index, sx, sy, started: false };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
     const hit = hitTest(level, raw, 6 / k);
-    if (!hit) { st.clearSelection(); return; }
+    if (!hit) {
+      const side = site ? hitBoundarySide(site.boundary, raw, 7 / k) : null;
+      if (side !== null) st.select('boundary', String(side)); else st.clearSelection();
+      return;
+    }
     st.select(hit.kind, hit.id);
     if (hit.kind === 'wall') {
       const w = level.walls.find((x) => x.id === hit.id)!;
@@ -319,6 +361,8 @@ export default function PlanEditor2D() {
           off = clampOffset(off, o.width, wallLength(w));
           if (Math.abs(off - o.offset) > 1e-9) st.updateOpening(d.id, { offset: off });
         }
+      } else if (d.type === 'corner') {
+        st.moveBoundaryPoint(d.index, st.ui.snapEnabled ? snapToGrid(raw) : raw);
       } else if (d.type === 'underlay') {
         st.updateUnderlay(d.id, { position: { x: d.orig.x + raw.x - d.down.x, y: d.orig.y + raw.y - d.down.y } });
       }
@@ -367,6 +411,12 @@ export default function PlanEditor2D() {
       if (roomPts.length >= 3 && first && dist(sn, first) * viewRef.current.k <= 12) { finishRoomRef.current(); return; }
       if (roomPts.length && dist(sn, roomPts[roomPts.length - 1]) < 0.005) return;
       setRoomPts([...roomPts, sn]);
+    } else if (tool === 'boundary') {
+      const sn = computeSnap(raw, e.shiftKey).point;
+      const first = cornerPts[0];
+      if (cornerPts.length >= 3 && first && dist(sn, first) * viewRef.current.k <= 12) { finishBoundaryRef.current(); return; }
+      if (cornerPts.length && dist(sn, cornerPts[cornerPts.length - 1]) < 0.005) return;
+      setCornerPts([...cornerPts, sn]);
     } else if (tool === 'door' || tool === 'window') {
       const p = placeOpening(level, raw, tool, 12 / viewRef.current.k);
       if (!p) return;
@@ -446,7 +496,9 @@ export default function PlanEditor2D() {
 
   const bannerText = tool === 'calibrate'
     ? (calPts.length === 0 ? 'Click two points a known distance apart on the plan (1/2)' : calPts.length === 1 ? 'Click the second point (2/2)' : 'Enter the real distance between the two points')
-    : null;
+    : tool === 'boundary'
+      ? (cornerPts.length < 3 ? 'Click each corner of the land boundary (Shift keeps lines straight)' : 'Click the first corner or press Enter to finish')
+      : null;
 
   const label = (x: number, y: number, text: string) => (
     <text x={x} y={y} textAnchor="middle" fontSize={12} fontWeight={600} fill="#1f2430" stroke="#fff" strokeWidth={3} paintOrder="stroke"
@@ -489,6 +541,8 @@ export default function PlanEditor2D() {
         <PlanLayer level={level} below={below} underlays={levelUnderlays} materials={project.materials}
           selection={selection} k={view.k} ox={view.ox} oy={view.oy} />
 
+        {site && <BoundaryLayer site={site} view={view} selected={selection.kind === 'boundary' ? Number(selection.id) : null} faded={tool === 'boundary'} />}
+
         {/* tool overlays in plan space */}
         <g transform={`scale(${view.k}) translate(${-view.ox} ${-view.oy})`} style={{ pointerEvents: 'none' }}>
           {wallPreview && <polygon points={pointsAttr(wallPreview.poly)} fill={ACCENT} fillOpacity={0.3} stroke={ACCENT} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
@@ -523,7 +577,18 @@ export default function PlanEditor2D() {
             const c = S(polygonCentroid(roomPreview));
             return label(c.x, c.y, `${polygonArea(roomPreview).toFixed(2)} m²`);
           })()}
-          {hover && (tool === 'wall' || tool === 'room' || dragRef.current?.type === 'endpoint') && marker(hover.snap)}
+          {tool === 'boundary' && cornerPts.length > 0 && (() => {
+            const pts = (hp ? [...cornerPts, hp] : cornerPts).map(S);
+            const last = cornerPts[cornerPts.length - 1];
+            return (
+              <>
+                <polyline points={pts.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={ACCENT} strokeWidth={1.5} strokeDasharray="8 4" />
+                {cornerPts.map((p, i) => { const s = S(p); return <circle key={i} cx={s.x} cy={s.y} r={i === 0 ? 5 : 3.5} fill={i === 0 ? '#fff' : ACCENT} stroke={ACCENT} strokeWidth={2} />; })}
+                {hp && dist(last, hp) > 1e-6 && (() => { const m = S({ x: (last.x + hp.x) / 2, y: (last.y + hp.y) / 2 }); return label(m.x, m.y - 10, formatMetres(dist(last, hp))); })()}
+              </>
+            );
+          })()}
+          {hover && (tool === 'wall' || tool === 'room' || tool === 'boundary' || dragRef.current?.type === 'endpoint') && marker(hover.snap)}
           {tool === 'calibrate' && (() => {
             const pts = calPts.length === 1 && hover ? [calPts[0], hover.raw] : calPts;
             return (

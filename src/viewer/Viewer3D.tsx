@@ -37,6 +37,7 @@ function Sun({ center, radius }: { center: [number, number, number]; radius: num
 export default function Viewer3D() {
   const levels = useStore((s) => s.doc.project.levels);
   const roof = useStore((s) => s.doc.project.roof);
+  const boundary = useStore((s) => (s.ui.showSite ? s.doc.project.site?.boundary : undefined));
   const autoRotate = useStore((s) => s.ui.autoRotate);
   const walkMode = useStore((s) => s.ui.walkMode);
   const houseRef = useRef<Group>(null);
@@ -46,12 +47,18 @@ export default function Viewer3D() {
 
   const bounds = useMemo(() => {
     const p = { levels, roof } as Project;
-    const bbox = wallCount ? bboxOfProject(p) : null;
+    let bbox = wallCount ? bboxOfProject(p) : null;
+    // fit the whole section when its boundary is showing
+    if (boundary?.length) {
+      const pts = [...boundary, ...(bbox ? [bbox.min, bbox.max] : [])];
+      const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+      bbox = { min: { x: Math.min(...xs), y: Math.min(...ys) }, max: { x: Math.max(...xs), y: Math.max(...ys) } };
+    }
     let top = projectTopY(p);
     const rg = wallCount ? computeRoofGeometry(p) : null;
     if (rg) top = Math.max(top, rg.ridgeY ?? rg.baseY + 0.15);
     return boundsFromPlan(bbox, top);
-  }, [levels, roof, wallCount]);
+  }, [levels, roof, wallCount, boundary]);
 
   // Refit only when a different project is loaded: level ids / file path identify it (not edits or renames).
   const filePath = useStore((s) => s.doc.filePath);

@@ -144,6 +144,10 @@ export default function PdfImportDialog({ state }: { state: PdfImportState }) {
                 );
               })}
             </ul>
+            <p className="dim">
+              Roof: {result.roof?.hip ? 'hip' : 'gable'}{result.roof?.pitchDeg != null ? `, ${result.roof.pitchDeg}° pitch (from the drawings)` : ''}
+              {result.views.some((v) => checked.has(v.id) && v.roofOutline) ? '. Eave outline read from the plan.' : ''}
+            </p>
             <NumField label="Default wall height" value={height} min={1.8} max={6} onCommit={setHeight} disabled={busy} />
             <p className="dim">Each level keeps the matching PDF region as a tracing underlay. Detection can miss or mislabel walls, so check the result.</p>
             <div className="pdf-footer">

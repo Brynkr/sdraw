@@ -9,6 +9,7 @@ import ToolPalette from '../ui/ToolPalette';
 import PropertiesPanel from '../ui/PropertiesPanel';
 import LevelsPanel from '../ui/LevelsPanel';
 import RoofMaterialsPanel from '../ui/RoofMaterialsPanel';
+import SitePanel from '../ui/SitePanel';
 import StatusBar from '../ui/StatusBar';
 import WelcomeDialog from '../ui/WelcomeDialog';
 import { useGlobalShortcuts } from '../ui/shortcuts';
@@ -73,6 +74,7 @@ export default function App() {
         <aside className="side-panels">
           <ErrorBoundary name="Properties"><PropertiesPanel /></ErrorBoundary>
           <ErrorBoundary name="Levels"><LevelsPanel /></ErrorBoundary>
+          <ErrorBoundary name="Land boundary"><SitePanel /></ErrorBoundary>
           <ErrorBoundary name="Roof and materials"><RoofMaterialsPanel /></ErrorBoundary>
         </aside>
       </div>

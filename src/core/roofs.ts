@@ -1,5 +1,6 @@
-import type { Level, RoofSettings } from './model';
-import { MeshBuilder, bboxOfLevel, clamp, type BBox } from './geometry';
+import type { Level, LowerRoofSettings, RoofSettings } from './model';
+import { MeshBuilder, addHipFaces, bboxOfLevel, clamp, roofFootprint, type BBox } from './geometry';
+import { erodeRects, hipFaces } from './hip';
 
 /* Roofs over the parts of lower storeys that have no storey above them. Pure. */
 
@@ -12,7 +13,7 @@ const DEFAULT_SKILLION_PITCH = 15;
 const EPS = 1e-4;
 
 export type Side = 'minX' | 'maxX' | 'minY' | 'maxY';
-export type LowerRoofShape = 'flat' | 'gable' | 'skillion';
+export type LowerRoofShape = 'flat' | 'gable' | 'hip' | 'skillion';
 
 export interface LowerRoofPiece {
   rect: BBox;
@@ -89,10 +90,11 @@ export function hasUncovered(levels: Level[], i: number): boolean {
 export function resolveLowerRoof(
   level: Level,
   roof: RoofSettings,
-): { type: 'auto' | 'none' | 'flat' | 'gable' | 'skillion'; pitchDeg?: number; materialId: string } {
+): { type: LowerRoofSettings['type']; pitchDeg?: number; materialId: string } {
   const lr = level.lowerRoof;
   let type = lr?.type ?? 'auto';
   if (type === 'auto' && roof.type === 'none') type = 'none';
+  if (type === 'auto' && roof.type === 'hip') type = 'hip';
   return { type, pitchDeg: lr?.pitchDeg, materialId: lr?.materialId ?? roof.materialId };
 }
 
@@ -135,6 +137,25 @@ export function computeLowerRoof(level: Level, upper: Level, roof: RoofSettings)
   const wb = new MeshBuilder(); // wall-material faces
   const pieces: LowerRoofPiece[] = [];
   const P = (x: number, y: number, h: number): [number, number, number] => [x, h, y];
+
+  if (cfg.type === 'hip') {
+    // one hip roof over the whole level, passing into the upper storey's walls
+    const foot = roofFootprint(level, ov)!;
+    const pitch = clamp(cfg.pitchDeg ?? roof.pitchDeg, 1, 80);
+    const tan = Math.tan((pitch * Math.PI) / 180);
+    const outline = upper.roofOutline;
+    const cut = outline?.rects.length
+      ? erodeRects(outline.rects, outline.overhang)
+      : [{ x0: upBox.min.x, y0: upBox.min.y, x1: upBox.max.x, y1: upBox.max.y }];
+    const eaveY = baseY - foot.overhang * tan;
+    const faces = hipFaces(foot.rects, tan, cut);
+    if (!faces.length) return null;
+    const topY = addHipFaces(rb, faces, eaveY);
+    for (const r of regions) {
+      pieces.push({ rect: r, shape: 'hip', againstUpper: sidesAgainst(r, upBox).map((a) => a.side), topY, pitchDeg: pitch });
+    }
+    return { positions: rb.positions, indices: rb.indices, baseY, materialId: cfg.materialId, pieces };
+  }
 
   for (const r of regions) {
     const against = sidesAgainst(r, upBox);

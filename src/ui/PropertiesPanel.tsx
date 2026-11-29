@@ -1,6 +1,8 @@
 import { findOpening, findRoom, findWall, useStore } from '../core/store';
 import { polygonArea, wallDirection, wallLength } from '../core/geometry';
 import { MaterialPicker, NumField, TextField } from './fields';
+import { sideLength } from '../core/site';
+import { SideFenceFields } from './SitePanel';
 
 function WallProps({ id }: { id: string }) {
   const found = useStore((s) => findWall(s.doc.project, id));
@@ -56,6 +58,23 @@ function RoomProps({ id }: { id: string }) {
   );
 }
 
+function BoundaryProps({ index }: { index: number }) {
+  const site = useStore((s) => s.doc.project.site);
+  const { splitBoundarySide, deleteBoundaryPoint, clearSelection } = useStore.getState();
+  if (!site || index >= site.boundary.length) return null;
+  return (
+    <>
+      <NumField label="Side length" value={sideLength(site, index)} readOnly decimals={2} onCommit={() => {}} />
+      <SideFenceFields index={index} />
+      <div className="row">
+        <button onClick={() => splitBoundarySide(index)} title="Add a corner in the middle of this side">Add corner</button>
+        <button disabled={site.boundary.length <= 3} onClick={() => { deleteBoundaryPoint(index); clearSelection(); }}
+          title="Remove the corner where this side starts">Remove corner</button>
+      </div>
+    </>
+  );
+}
+
 function Summary() {
   const project = useStore((s) => s.doc.project);
   const walls = project.levels.reduce((n, l) => n + l.walls.length, 0);
@@ -76,15 +95,16 @@ function Summary() {
 export default function PropertiesPanel() {
   const sel = useStore((s) => s.ui.selection);
   const del = useStore((s) => s.deleteSelection);
-  const title = sel.kind === 'wall' ? 'Wall' : sel.kind === 'opening' ? 'Opening' : sel.kind === 'room' ? 'Room' : 'Project';
+  const title = sel.kind === 'wall' ? 'Wall' : sel.kind === 'opening' ? 'Opening' : sel.kind === 'room' ? 'Room' : sel.kind === 'boundary' ? 'Boundary side' : 'Project';
   return (
     <section className="panel panel-props">
       <h3>{title}</h3>
       {sel.kind === 'wall' && sel.id && <WallProps key={sel.id} id={sel.id} />}
       {sel.kind === 'opening' && sel.id && <OpeningProps key={sel.id} id={sel.id} />}
       {sel.kind === 'room' && sel.id && <RoomProps key={sel.id} id={sel.id} />}
+      {sel.kind === 'boundary' && sel.id && <BoundaryProps key={sel.id} index={Number(sel.id)} />}
       {!sel.kind && <Summary />}
-      {sel.kind && <button className="danger" onClick={del} title="Delete (Del)" aria-label="Delete selection">Delete</button>}
+      {sel.kind && sel.kind !== 'boundary' && <button className="danger" onClick={del} title="Delete (Del)" aria-label="Delete selection">Delete</button>}
     </section>
   );
 }

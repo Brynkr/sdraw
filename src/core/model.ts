@@ -8,7 +8,28 @@ export interface Project {
   materials: Record<ID, Material>;
   underlays: Underlay[];
   roof: RoofSettings;
+  /** Land boundary and fencing. Missing = no boundary drawn. */
+  site?: SiteSettings;
   meta: { createdAt: string; modifiedAt: string };
+}
+
+export type FenceType =
+  | 'none' | 'paling' | 'picket' | 'postRail' | 'postWire' | 'metal' | 'glass' | 'block' | 'hedge';
+
+export interface FenceSpec {
+  type: FenceType;
+  height: number;                  // m
+}
+
+export interface BoundaryPoint extends Vec2 {
+  /** fence on the side from this point to the next one. Missing = site.fence */
+  fence?: FenceSpec;
+}
+
+export interface SiteSettings {
+  boundary: BoundaryPoint[];       // closed polygon, at least 3 points
+  showLine: boolean;               // draw the boundary line on the ground
+  fence: FenceSpec;                // default for every side
 }
 
 export interface Level {
@@ -22,11 +43,21 @@ export interface Level {
   rooms: Room[];
   /** Roof over the parts of this level that have no level above them. Missing = { type: 'auto' }. Ignored on the top level. */
   lowerRoof?: LowerRoofSettings;
+  /** Eave outline read from a roof drawing, used by hip roofs. Missing = the walls' bounding box plus the roof overhang. */
+  roofOutline?: RoofOutline;
+}
+
+/** Axis-aligned rectangle in plan metres. */
+export interface PlanRect { x0: number; y0: number; x1: number; y1: number }
+
+export interface RoofOutline {
+  rects: PlanRect[];               // their union is the area under the roof, out to the eaves
+  overhang: number;                // m, eave edge to outer wall face
 }
 
 export interface LowerRoofSettings {
-  type: 'auto' | 'none' | 'flat' | 'gable' | 'skillion';   // auto = skillion against the upper storey, else gable
-  pitchDeg: number;                // gable / skillion
+  type: 'auto' | 'none' | 'flat' | 'gable' | 'hip' | 'skillion';   // auto = hip under a hip roof; else skillion against the upper storey, or gable
+  pitchDeg: number;                // gable / hip / skillion
   materialId?: ID;                 // default: project.roof.materialId
 }
 
@@ -79,8 +110,8 @@ export interface Underlay {
 }
 
 export interface RoofSettings {
-  type: 'none' | 'flat' | 'gable';
-  pitchDeg: number;                // gable, default 30
+  type: 'none' | 'flat' | 'gable' | 'hip';
+  pitchDeg: number;                // gable / hip, default 30
   overhang: number;                // m, default 0.3
   materialId: ID;
   ridgeAxis: 'x' | 'y' | 'auto';   // auto = along the longer side

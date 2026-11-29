@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { computeRoofGeometry } from '../../../core/geometry';
 import { computeLowerRoof, uncoveredRegions } from '../../../core/roofs';
 import { buildProjectFromDetection, defaultSelection, detectPlans, type DetectionResult, type PdfjsLike } from '../index';
 
@@ -66,5 +67,19 @@ describe.skipIf(!existsSync(SAMPLE))('detectPlans on the real example PDF', () =
     // the imported ground floor gets at least one lower-roof piece by default
     expect(uncoveredRegions(gf, ff).length).toBeGreaterThanOrEqual(1);
     expect(computeLowerRoof(gf, ff, proj.roof)!.pieces.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reads the hip roof, its pitch and the eave outline of both floors', () => {
+    expect(result.roof).toEqual({ hip: true, pitchDeg: 22.5 });
+    const proj = buildProjectFromDetection(result, { viewIds: defaultSelection(result) });
+    expect(proj.roof.type).toBe('hip');
+    for (const level of proj.levels) {
+      // eaves about 0.6 m outside the framing (0.7 m from the cladding face drawn as the wall edge)
+      expect(level.roofOutline!.overhang).toBeGreaterThan(0.5);
+      expect(level.roofOutline!.overhang).toBeLessThan(0.85);
+    }
+    expect(computeRoofGeometry(proj)!.type).toBe('hip');
+    const lower = computeLowerRoof(proj.levels[0], proj.levels[1], proj.roof)!;
+    expect(lower.pieces.every((p) => p.shape === 'hip')).toBe(true);
   });
 });

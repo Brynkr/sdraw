@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { produce } from 'immer';
-import type { ID, Level, LowerRoofSettings, Material, Opening, Project, Room, RoofSettings, Underlay, Vec2, Wall } from './model';
+import type { FenceSpec, ID, Level, LowerRoofSettings, Material, Opening, Project, Room, RoofSettings, SiteSettings, Underlay, Vec2, Wall } from './model';
 import {
   DEFAULT_FLOOR_MATERIAL_ID,
   createEmptyProject,
@@ -8,13 +8,15 @@ import {
   wallDefaults,
 } from './defaults';
 import { newId } from './ids';
+import { DEFAULT_FENCE, boundaryAround } from './site';
 import { clamp, dist, ensureCCW, wallDirection, wallLength, JOIN_TOLERANCE } from './geometry';
 
 export const HISTORY_LIMIT = 200;
 
-export type Tool = 'select' | 'wall' | 'door' | 'window' | 'room' | 'calibrate';
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'room' | 'boundary' | 'calibrate';
 export type ViewMode = '2d' | '3d' | 'split';
-export type SelectionKind = 'wall' | 'opening' | 'room';
+/** For 'boundary' the selection id is the side's index in site.boundary. */
+export type SelectionKind = 'wall' | 'opening' | 'room' | 'boundary';
 export interface Selection { kind: SelectionKind | null; id: ID | null }
 
 export interface DocState {
@@ -37,6 +39,8 @@ export interface UiState {
   /** index of the highest visible level (dollhouse cutaway) or null = show all */
   levelCutaway: number | null;
   showRoof: boolean;
+  /** show the land boundary and fences in 3D */
+  showSite: boolean;
   autoRotate: boolean;
   walkMode: boolean;
   snapEnabled: boolean;
@@ -93,8 +97,22 @@ export interface Actions {
   deleteUnderlay(id: ID): void;
   upsertMaterial(m: Material): void;
   setRoof(patch: Partial<RoofSettings>): void;
+  /** Drop the roof outlines read from drawings, so roofs follow the walls. One undo step. */
+  clearRoofOutlines(): void;
   /** Patch a level's lower roof (created from defaults when missing). One undo step. */
   setLevelLowerRoof(levelId: ID, patch: Partial<LowerRoofSettings>): void;
+  /* land boundary */
+  /** Set the boundary corners (3 or more), keeping the fence settings. Without points: a rectangle around the house. */
+  addBoundary(points?: Vec2[]): void;
+  removeBoundary(): void;
+  setSite(patch: Partial<Pick<SiteSettings, 'showLine' | 'fence'>>): void;
+  /** Override the fence on one side (null = use the default). */
+  setSideFence(index: number, fence: FenceSpec | null): void;
+  moveBoundaryPoint(index: number, to: Vec2): void;
+  /** Add a corner in the middle of a side. */
+  splitBoundarySide(index: number): void;
+  /** No-op when only three corners are left. */
+  deleteBoundaryPoint(index: number): void;
   /* history */
   undo(): void;
   redo(): void;
@@ -110,6 +128,7 @@ export interface Actions {
   setViewMode(mode: ViewMode): void;
   setLevelCutaway(index: number | null): void;
   setShowRoof(v: boolean): void;
+  setShowSite(v: boolean): void;
   setAutoRotate(v: boolean): void;
   setWalkMode(v: boolean): void;
   setSnapEnabled(v: boolean): void;
@@ -158,6 +177,7 @@ function initialUi(project: Project): UiState {
     viewMode: 'split',
     levelCutaway: null,
     showRoof: true,
+    showSite: true,
     autoRotate: false,
     walkMode: false,
     snapEnabled: true,
@@ -182,6 +202,7 @@ function selectionExists(project: Project, sel: Selection): boolean {
   if (!sel.kind || !sel.id) return true;
   if (sel.kind === 'wall') return !!findWall(project, sel.id);
   if (sel.kind === 'opening') return !!findOpening(project, sel.id);
+  if (sel.kind === 'boundary') return !!project.site && Number(sel.id) < project.site.boundary.length;
   return !!findRoom(project, sel.id);
 }
 
@@ -408,7 +429,9 @@ export const useStore = create<Store>()((set, get) => {
       if (!selection.kind || !selection.id) return;
       if (selection.kind === 'wall') get().deleteWall(selection.id);
       else if (selection.kind === 'opening') get().deleteOpening(selection.id);
-      else get().deleteRoom(selection.id);
+      else if (selection.kind === 'room') get().deleteRoom(selection.id);
+      // Delete on a boundary side takes its fence away; the boundary itself stays
+      else get().setSideFence(Number(selection.id), { type: 'none', height: DEFAULT_FENCE.height });
       set((s) => ({ ui: { ...s.ui, selection: { kind: null, id: null } } }));
     },
 
@@ -457,6 +480,7 @@ export const useStore = create<Store>()((set, get) => {
           w.end.x += dx; w.end.y += dy;
         }
         for (const r of l.rooms) for (const p of r.polygon) { p.x += dx; p.y += dy; }
+        for (const r of l.roofOutline?.rects ?? []) { r.x0 += dx; r.x1 += dx; r.y0 += dy; r.y1 += dy; }
         for (const u of d.underlays) if (u.levelId === levelId) { u.position.x += dx; u.position.y += dy; }
       });
     },
@@ -493,14 +517,67 @@ export const useStore = create<Store>()((set, get) => {
       });
     },
 
+    clearRoofOutlines() {
+      mutate((d) => {
+        for (const l of d.levels) if (l.roofOutline) delete l.roofOutline;
+      });
+    },
+
     setLevelLowerRoof(levelId, patch) {
       mutate((d) => {
         const l = d.levels.find((x) => x.id === levelId);
         if (!l) return;
         const p = stripUndefined(patch);
         const type = p.type ?? l.lowerRoof?.type ?? 'auto';
-        const base: LowerRoofSettings = l.lowerRoof ?? { type: 'auto', pitchDeg: type === 'gable' ? d.roof.pitchDeg : 15 };
+        const likeMain = type === 'gable' || type === 'hip' || (type === 'auto' && d.roof.type === 'hip');
+        const base: LowerRoofSettings = l.lowerRoof ?? { type: 'auto', pitchDeg: likeMain ? d.roof.pitchDeg : 15 };
         l.lowerRoof = { ...base, ...p };
+      });
+    },
+
+    addBoundary(points) {
+      if (points && points.length < 3) return;
+      mutate((d) => {
+        const boundary = points ? points.map((p) => ({ x: p.x, y: p.y })) : boundaryAround(d);
+        d.site = { boundary, showLine: d.site?.showLine ?? true, fence: d.site?.fence ?? { ...DEFAULT_FENCE } };
+      });
+      set((s) => ({ ui: { ...s.ui, showSite: true, selection: { kind: null, id: null } } }));
+    },
+    removeBoundary() {
+      mutate((d) => { delete d.site; });
+    },
+    setSite(patch) {
+      mutate((d) => {
+        if (d.site) Object.assign(d.site, stripUndefined(patch));
+      });
+    },
+    setSideFence(index, fence) {
+      mutate((d) => {
+        const p = d.site?.boundary[index];
+        if (!p) return;
+        if (fence) p.fence = { ...fence };
+        else delete p.fence;
+      });
+    },
+    moveBoundaryPoint(index, to) {
+      mutate((d) => {
+        const p = d.site?.boundary[index];
+        if (p) { p.x = to.x; p.y = to.y; }
+      });
+    },
+    splitBoundarySide(index) {
+      mutate((d) => {
+        const pts = d.site?.boundary;
+        const a = pts?.[index];
+        if (!pts || !a) return;
+        const b = pts[(index + 1) % pts.length];
+        pts.splice(index + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, ...(a.fence ? { fence: { ...a.fence } } : {}) });
+      });
+    },
+    deleteBoundaryPoint(index) {
+      mutate((d) => {
+        const pts = d.site?.boundary;
+        if (pts && pts.length > 3 && pts[index]) pts.splice(index, 1);
       });
     },
 
@@ -569,6 +646,10 @@ export const useStore = create<Store>()((set, get) => {
     select(kind, id = null) {
       set((s) => {
         if (!kind || !id) return { ui: { ...s.ui, selection: { kind: null, id: null } } };
+        if (kind === 'boundary') {
+          const sel: Selection = { kind, id };
+          return { ui: { ...s.ui, selection: selectionExists(s.doc.project, sel) ? sel : { kind: null, id: null } } };
+        }
         const lvl =
           kind === 'wall' ? findWall(s.doc.project, id)?.level
           : kind === 'opening' ? findOpening(s.doc.project, id)?.level
@@ -598,6 +679,9 @@ export const useStore = create<Store>()((set, get) => {
     },
     setShowRoof(v) {
       set((s) => ({ ui: { ...s.ui, showRoof: v } }));
+    },
+    setShowSite(v) {
+      set((s) => ({ ui: { ...s.ui, showSite: v } }));
     },
     setAutoRotate(v) {
       set((s) => ({ ui: { ...s.ui, autoRotate: v } }));

@@ -42,6 +42,7 @@ export function useGlobalShortcuts(): void {
         case 'd': s.setTool('door'); break;
         case 'n': s.setTool('window'); break;
         case 'r': s.setTool('room'); break;
+        case 'b': s.setTool('boundary'); break;
         case '1': s.setViewMode('2d'); break;
         case '2': s.setViewMode('3d'); break;
         case '3': s.setViewMode('split'); break;

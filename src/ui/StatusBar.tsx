@@ -1,5 +1,6 @@
 import { getActiveLevel, useStore, type Tool } from '../core/store';
 import { findOpening, findRoom, findWall } from '../core/store';
+import { sideLength } from '../core/site';
 
 const HINTS: Record<Tool, string> = {
   select: 'Click to select. Drag walls or endpoints to move them. Del removes.',
@@ -7,6 +8,7 @@ const HINTS: Record<Tool, string> = {
   door: 'Hover a wall and click to place a door. Drag to slide it.',
   window: 'Hover a wall and click to place a window. Drag to slide it.',
   room: 'Click points to outline a room, click the first point to close it.',
+  boundary: 'Click each corner of the land boundary, then the first corner or Enter to finish. Esc cancels. Shift = straight.',
   calibrate: 'Click two points of a known distance on the plan, then type the real distance.',
 };
 
@@ -27,6 +29,7 @@ export default function StatusBar() {
       const f = findOpening(p, id);
       return f ? `${f.opening.kind === 'door' ? 'Door' : 'Window'} (${f.opening.width.toFixed(2)} m)` : 'Opening';
     }
+    if (kind === 'boundary') return p.site ? `Boundary side (${sideLength(p.site, Number(id)).toFixed(2)} m)` : 'Boundary side';
     const f = findRoom(p, id);
     return f ? `Room: ${f.room.name}` : 'Room';
   });

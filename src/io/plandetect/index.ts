@@ -11,6 +11,7 @@ import { extractGraphics, extractText, type Matrix, type OpsTable } from './extr
 import { alignFootprints, orderViews, type Footprint } from './levels';
 import { detectOpenings } from './openings';
 import { detectRooms } from './rooms';
+import { detectRoofOutline, findEaveEdges, readRoofNotes, summariseRoof, type DetectedRoofOutline, type RoofNotes } from './roof';
 import type { PagePrims, PlanOpening, PlanRoom, PlanWall, Pt, Rect } from './types';
 import { clusterViews, nameViews } from './views';
 import { detectWalls, wallLen } from './walls';
@@ -65,6 +66,8 @@ export interface DetectedView {
   rooms: PlanRoom[];
   counts: { walls: number; doors: number; windows: number; rooms: number };
   rank: number | null;
+  /** eave outline around this plan, when one is drawn */
+  roofOutline?: DetectedRoofOutline;
   warnings: string[];
 }
 
@@ -72,6 +75,8 @@ export interface DetectionResult {
   pageCount: number;
   sheets: SheetInfo[];
   views: DetectedView[];
+  /** roof type and pitch noted anywhere in the drawing set */
+  roof?: { hip: boolean; pitchDeg: number | null };
   warnings: string[];
 }
 
@@ -111,6 +116,7 @@ export function analysePage(prims: PagePrims, page: number, sheet: SheetInfo, op
   const clusters = clusterViews(walls, { mpp });
   const raw = nameViews(clusters, prims.texts, mpp);
   const views: DetectedView[] = [];
+  const eaves = findEaveEdges(prims, mpp);
   raw.forEach((v, idx) => {
     const ops = detectOpenings(v.walls, prims, { mpp });
     const rr = detectRooms(v.walls, v.rect, prims.texts, { mpp });
@@ -153,6 +159,7 @@ export function analysePage(prims: PagePrims, page: number, sheet: SheetInfo, op
       rooms,
       counts: { walls: planWalls.length, doors: openings.filter((o) => o.kind === 'door').length, windows: openings.filter((o) => o.kind === 'window').length, rooms: rooms.length },
       rank: levelRank(v.title),
+      roofOutline: detectRoofOutline(eaves, v.rect, mpp) ?? undefined,
       warnings,
     });
   });
@@ -203,6 +210,7 @@ export async function detectPlans(pdfBytes: ArrayBuffer, opts: DetectOptions, on
   const sheets: SheetInfo[] = [];
   const pageData = new Map<number, { page: any; vp: any }>();
   try {
+    const roofNotes: RoofNotes[] = [];
     report({ stage: 'open', page: 0, pageCount, message: `Scanning ${pageCount} sheet${pageCount === 1 ? '' : 's'}...` });
     for (const n of wanted) {
       report({ stage: 'scan', page: n, pageCount, message: `Scanning sheet ${n} of ${pageCount}...` });
@@ -212,6 +220,7 @@ export async function detectPlans(pdfBytes: ArrayBuffer, opts: DetectOptions, on
       const texts = extractText(content, vp.transform as Matrix);
       const info = classifySheet(n, texts, vp.width, vp.height);
       sheets.push(info);
+      roofNotes.push(readRoofNotes(texts));
       pageData.set(n, { page, vp });
       (info as SheetInfo & { _texts?: unknown })._texts = texts;
       await yieldToEventLoop();
@@ -239,7 +248,7 @@ export async function detectPlans(pdfBytes: ArrayBuffer, opts: DetectOptions, on
     for (const s of sheets) delete (s as SheetInfo & { _texts?: unknown })._texts;
     views.sort((a, b) => a.page - b.page || a.rectPt.x0 - b.rectPt.x0);
     report({ stage: 'done', page: pageCount, pageCount, message: views.length ? `Found ${views.length} plan view${views.length === 1 ? '' : 's'}.` : 'No floor plans found.' });
-    return { pageCount, sheets, views, warnings };
+    return { pageCount, sheets, views, roof: summariseRoof(roofNotes), warnings };
   } finally {
     try { void task.destroy?.(); } catch { /* ignore */ }
   }
@@ -285,7 +294,7 @@ export function levelShifts(views: DetectedView[]): Pt[] {
 
 /**
  * Create a project from the detection result: one level per selected view (bottom -> top),
- * walls / openings / rooms with fresh ids, a gable roof, and (when rendered) a calibrated underlay per level.
+ * walls / openings / rooms with fresh ids, a roof (hip when the drawings label one, else gable), and (when rendered) a calibrated underlay per level.
  */
 export function buildProjectFromDetection(result: DetectionResult, selection: BuildSelection, options: BuildOptions = {}): Project {
   const wallHeight = options.wallHeight ?? 2.4;
@@ -332,6 +341,13 @@ export function buildProjectFromDetection(result: DetectionResult, selection: Bu
       slabThickness: 0.2,
       walls, openings, rooms,
     };
+    if (v.roofOutline) {
+      const o = v.roofOutline;
+      level.roofOutline = {
+        rects: o.rects.map((r) => ({ x0: round3(r.x0 + sh.x), y0: round3(r.y0 + sh.y), x1: round3(r.x1 + sh.x), y1: round3(r.y1 + sh.y) })),
+        overhang: round3(o.overhang),
+      };
+    }
     levels.push(level);
     const img = options.underlays?.[v.id];
     if (img) {
@@ -350,6 +366,11 @@ export function buildProjectFromDetection(result: DetectionResult, selection: Bu
       });
     }
   });
+  const roof = defaultRoof();
+  if (result.roof?.pitchDeg != null) roof.pitchDeg = result.roof.pitchDeg;
+  if (result.roof?.hip) roof.type = 'hip';
+  const outline = levels[levels.length - 1]?.roofOutline;
+  if (outline) roof.overhang = outline.overhang;
   const now = new Date().toISOString();
   return {
     version: 1,
@@ -357,7 +378,7 @@ export function buildProjectFromDetection(result: DetectionResult, selection: Bu
     levels,
     materials: defaultMaterials(),
     underlays,
-    roof: defaultRoof(),
+    roof,
     meta: { createdAt: now, modifiedAt: now },
   };
 }

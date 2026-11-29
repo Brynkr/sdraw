@@ -9,6 +9,7 @@ import {
 import type { Level, Material, Project, RoofSettings } from '../core/model';
 import { computeLowerRoof, upperLevelOf } from '../core/roofs';
 import { buildSlabGeometry } from './slabGeometry';
+import Site from './Site';
 
 /* ---------------- materials ---------------- */
 
@@ -282,6 +283,7 @@ export default function House({ groupRef }: { groupRef: React.Ref<Group> }) {
         return <LowerRoof key={l.id} level={l} upper={upper} roof={roof} cache={cache} />;
       })}
       <Roof levels={levels} roof={roof} cache={cache} visible={roofVisible(showRoof, cutaway, levels.length)} />
+      <Site />
     </group>
   );
 }
