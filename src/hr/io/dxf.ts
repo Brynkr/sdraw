@@ -1,5 +1,8 @@
 import DxfParser from 'dxf-parser';
-import type { WallInput } from '../core/store';
+import type { Vec2, Wall } from '../core/model';
+
+/** A wall to create: ends plus any other wall fields (was HouseRotator's store type). */
+export type WallInput = { start: Vec2; end: Vec2 } & Partial<Omit<Wall, 'id' | 'start' | 'end'>>;
 
 export type DxfUnit = 'mm' | 'cm' | 'm' | 'in' | 'ft';
 export const DXF_UNITS: { id: DxfUnit; label: string; toMetres: number }[] = [

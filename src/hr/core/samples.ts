@@ -1,7 +1,7 @@
 import type { Project } from './model';
 import { validateProject } from './validate';
-import bungalowJson from '../../samples/bungalow.house.json';
-import familyJson from '../../samples/family-house.house.json';
+import bungalowJson from '../samples/bungalow.house.json';
+import familyJson from '../samples/family-house.house.json';
 
 export interface SampleInfo {
   id: string;

@@ -559,7 +559,8 @@ export function detectWalls(prims: PagePrims, opts: WallOptions): WallDetection 
   return { walls, usedFills: enoughFill };
 }
 
-function coveredBy(p: Piece, fills: Piece[], mpp: number): boolean {
+/** Currently unused by detectWalls; kept for tuning fill coverage. */
+export function coveredBy(p: Piece, fills: Piece[], mpp: number): boolean {
   const L = dist(p.a, p.b);
   let covered = 0;
   const N = Math.max(4, Math.round(L / 4));

@@ -3,9 +3,9 @@
 
 import type { Doc, OpeningShape, Shape, WallShape } from '../model';
 import { openingGeom, openingHeights, model3d, isVisible } from '../model';
-import type { Level, Opening, Project, Room, Vec2, Wall } from './core/model';
-import { createLevel, defaultMaterials, DEFAULT_FLOOR_MATERIAL_ID, DEFAULT_ROOF_MATERIAL_ID, DEFAULT_WALL_MATERIAL_ID } from './core/defaults';
-import { ensureCCW, polygonArea } from './core/geometry';
+import type { Level, Opening, Project, Room, Vec2, Wall } from '../hr/core/model';
+import { createLevel, defaultMaterials, DEFAULT_FLOOR_MATERIAL_ID, DEFAULT_ROOF_MATERIAL_ID, DEFAULT_WALL_MATERIAL_ID } from '../hr/core/defaults';
+import { ensureCCW, polygonArea } from '../hr/core/geometry';
 
 const M = 0.001; // mm -> m
 const v = (p: { x: number; y: number }): Vec2 => ({ x: p.x * M, y: p.y * M });

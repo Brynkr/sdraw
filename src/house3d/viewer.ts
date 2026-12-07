@@ -8,40 +8,13 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import type { Project, Material } from './core/model';
-import { levelWallPieces, levelSlabs, openingPanel, computeRoofGeometry, bboxOfProject, projectTopY, triangulatePolygon, type Slab } from './core/geometry';
+import type { Project, Material } from '../hr/core/model';
+import { levelWallPieces, levelSlabs, openingPanel, computeRoofGeometry, bboxOfProject, projectTopY } from '../hr/core/geometry';
+import { buildSlabGeometry } from './slabGeometry';
 import { boundsFromPlan, presetCamera, orbitLimits, easeInOutCubic, lerp3, DEFAULT_FOV, type SceneBounds, type V3, type ViewPreset } from './cameraMath';
 
 const SKY = '#cfe3f2';
 const SUN_DIR: V3 = [0.55, 0.9, 0.4];
-
-/** Flat-shaded prism for a floor slab (from HouseRotator's slabGeometry.ts). */
-function slabGeometry(slab: Pick<Slab, 'polygon' | 'top' | 'bottom'>): BufferGeometry | null {
-  const poly = slab.polygon;
-  if (poly.length < 3) return null;
-  const tris = triangulatePolygon(poly);
-  if (!tris.length) return null;
-  const pos: number[] = [];
-  const P = (i: number, y: number) => [poly[i].x, y, poly[i].y];
-  const push = (a: number[], b: number[], c: number[]) => pos.push(...a, ...b, ...c);
-  for (const [i, j, k] of tris) {
-    const a = P(i, slab.top), b = P(j, slab.top), c = P(k, slab.top);
-    const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
-    if (ny >= 0) push(a, b, c); else push(a, c, b);
-    const a2 = P(i, slab.bottom), b2 = P(j, slab.bottom), c2 = P(k, slab.bottom);
-    if (ny >= 0) push(a2, c2, b2); else push(a2, b2, c2);
-  }
-  for (let i = 0; i < poly.length; i++) {
-    const j = (i + 1) % poly.length;
-    const t0 = P(i, slab.top), t1 = P(j, slab.top), b0 = P(i, slab.bottom), b1 = P(j, slab.bottom);
-    push(t0, b0, t1);
-    push(t1, b0, b1);
-  }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
-}
 
 class Materials {
   private cache = new Map<string, MeshStandardMaterial>();
@@ -103,7 +76,7 @@ function buildHouse(group: Group, project: Project, opts: ViewerOptions, mats: M
       group.add(m);
     }
     for (const s of levelSlabs(level)) {
-      const g = slabGeometry(s);
+      const g = buildSlabGeometry(s);
       if (!g) continue;
       const room = s.roomId ? level.rooms.find((r) => r.id === s.roomId) : undefined;
       const m = new Mesh(g, mats.get(s.materialId ?? room?.floorMaterialId ?? 'mat-concrete', '#a8a29a'));

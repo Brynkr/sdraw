@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute } from 'three';
-import { triangulatePolygon, type Slab } from '../core/geometry';
+import { triangulatePolygon, type Slab } from '../hr/core/geometry';
 
 /** Flat-shaded prism for a floor slab. Plan (x,y) -> world (X,Z); top face at slab.top, bottom at slab.bottom. */
 export function buildSlabGeometry(slab: Pick<Slab, 'polygon' | 'top' | 'bottom'>): BufferGeometry | null {

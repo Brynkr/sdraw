@@ -5,7 +5,6 @@ import { deserializeProject, serializeProject, projectFileName } from '../projec
 import { listSamples } from '../../core/samples';
 import { createEmptyProject } from '../../core/defaults';
 import { ProjectParseError } from '../../core/validate';
-import { useStore } from '../../core/store';
 import { bboxOfLevel } from '../../core/geometry';
 
 function dxf(entities: string[][]): string {
@@ -72,32 +71,13 @@ describe('dxfToWalls', () => {
   });
 
   it('opens the bundled fixture', () => {
-    const fx = readFileSync('samples/test-plan.dxf', 'utf8');
+    const fx = readFileSync('src/hr/samples/test-plan.dxf', 'utf8');
     expect(listDxfLayers(fx).map((l) => l.name)).toContain('INTERIOR');
     expect(dxfToWalls(fx, { ...base, layers: ['WALLS', 'INTERIOR'] })).toHaveLength(6);
   });
 });
 
-describe('DXF dialog code path', () => {
-  it('guesses mm from the fixture, imports through the store as metres', () => {
-    const fx = readFileSync('samples/test-plan.dxf', 'utf8');
-    const units = guessDxfUnits(fx);
-    expect(units).toBe('mm');
-    const layers = listDxfLayers(fx).map((l) => l.name);
-    expect(layers).toEqual(expect.arrayContaining(['WALLS', 'INTERIOR', 'FURNITURE']));
-    const walls = dxfToWalls(fx, { units, layers, thickness: 0.2, height: 2.7 });
-    useStore.getState().newProject('dxf');
-    useStore.getState().addWalls(walls);
-    const lvl = useStore.getState().doc.project.levels[0];
-    expect(lvl.walls).toHaveLength(7); // 4 outer + 2 interior + 1 furniture line
-    const b = bboxOfLevel(lvl)!;
-    expect(b.max.x - b.min.x).toBeCloseTo(10 + 0.2, 1);
-    expect(b.max.y - b.min.y).toBeCloseTo(8 + 0.2, 1);
-    expect(lvl.walls.every((w) => w.height === 2.7 && w.thickness === 0.2)).toBe(true);
-    useStore.getState().undo();
-    expect(useStore.getState().doc.project.levels[0].walls).toHaveLength(0);
-  });
-});
+// (HouseRotator's store-based DXF dialog test was dropped: SDraw imports DXF through its own document.)
 
 describe('projectFile', () => {
   it('round-trips a sample', () => {
