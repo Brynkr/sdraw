@@ -1,0 +1,696 @@
+{
+  "version": 1,
+  "name": "Family house",
+  "levels": [
+    {
+      "id": "lvl-ground",
+      "name": "Ground floor",
+      "elevation": 0,
+      "height": 2.6,
+      "slabThickness": 0.2,
+      "walls": [
+        {
+          "id": "w-s",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 10,
+            "y": 0
+          },
+          "thickness": 0.25,
+          "height": 2.6,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "w-e",
+          "start": {
+            "x": 10,
+            "y": 0
+          },
+          "end": {
+            "x": 10,
+            "y": 8
+          },
+          "thickness": 0.25,
+          "height": 2.6,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "w-n",
+          "start": {
+            "x": 10,
+            "y": 8
+          },
+          "end": {
+            "x": 0,
+            "y": 8
+          },
+          "thickness": 0.25,
+          "height": 2.6,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "w-w",
+          "start": {
+            "x": 0,
+            "y": 8
+          },
+          "end": {
+            "x": 0,
+            "y": 0
+          },
+          "thickness": 0.25,
+          "height": 2.6,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "i-v",
+          "start": {
+            "x": 6,
+            "y": 0
+          },
+          "end": {
+            "x": 6,
+            "y": 8
+          },
+          "thickness": 0.1,
+          "height": 2.6,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "i-h",
+          "start": {
+            "x": 6,
+            "y": 3.5
+          },
+          "end": {
+            "x": 10,
+            "y": 3.5
+          },
+          "thickness": 0.1,
+          "height": 2.6,
+          "materialId": "mat-plaster"
+        }
+      ],
+      "openings": [
+        {
+          "id": "w-s-n15",
+          "wallId": "w-s",
+          "kind": "window",
+          "offset": 3,
+          "width": 2,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-s-d16",
+          "wallId": "w-s",
+          "kind": "door",
+          "offset": 8,
+          "width": 1,
+          "height": 2.1,
+          "sillHeight": 0
+        },
+        {
+          "id": "w-e-n17",
+          "wallId": "w-e",
+          "kind": "window",
+          "offset": 1.75,
+          "width": 0.6,
+          "height": 0.6,
+          "sillHeight": 1.4
+        },
+        {
+          "id": "w-e-n18",
+          "wallId": "w-e",
+          "kind": "window",
+          "offset": 5.75,
+          "width": 1.5,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-n-n19",
+          "wallId": "w-n",
+          "kind": "window",
+          "offset": 2,
+          "width": 1.5,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-n-n20",
+          "wallId": "w-n",
+          "kind": "window",
+          "offset": 7,
+          "width": 2,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-w-n21",
+          "wallId": "w-w",
+          "kind": "window",
+          "offset": 4,
+          "width": 1.8,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "i-v-d22",
+          "wallId": "i-v",
+          "kind": "door",
+          "offset": 1.75,
+          "width": 0.9,
+          "height": 2.1,
+          "sillHeight": 0
+        },
+        {
+          "id": "i-v-d23",
+          "wallId": "i-v",
+          "kind": "door",
+          "offset": 5.75,
+          "width": 1.2,
+          "height": 2.1,
+          "sillHeight": 0
+        },
+        {
+          "id": "i-h-d24",
+          "wallId": "i-h",
+          "kind": "door",
+          "offset": 2,
+          "width": 0.9,
+          "height": 2.1,
+          "sillHeight": 0
+        }
+      ],
+      "rooms": [
+        {
+          "id": "r-living",
+          "name": "Living room",
+          "polygon": [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 6,
+              "y": 0
+            },
+            {
+              "x": 6,
+              "y": 8
+            },
+            {
+              "x": 0,
+              "y": 8
+            }
+          ],
+          "floorMaterialId": "mat-oak"
+        },
+        {
+          "id": "r-hall",
+          "name": "Hall",
+          "polygon": [
+            {
+              "x": 6,
+              "y": 0
+            },
+            {
+              "x": 10,
+              "y": 0
+            },
+            {
+              "x": 10,
+              "y": 3.5
+            },
+            {
+              "x": 6,
+              "y": 3.5
+            }
+          ],
+          "floorMaterialId": "mat-tile"
+        },
+        {
+          "id": "r-kitchen",
+          "name": "Kitchen / dining",
+          "polygon": [
+            {
+              "x": 6,
+              "y": 3.5
+            },
+            {
+              "x": 10,
+              "y": 3.5
+            },
+            {
+              "x": 10,
+              "y": 8
+            },
+            {
+              "x": 6,
+              "y": 8
+            }
+          ],
+          "floorMaterialId": "mat-tile"
+        }
+      ]
+    },
+    {
+      "id": "lvl-first",
+      "name": "First floor",
+      "elevation": 2.6,
+      "height": 2.5,
+      "slabThickness": 0.2,
+      "walls": [
+        {
+          "id": "w-s",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 10,
+            "y": 0
+          },
+          "thickness": 0.25,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "w-e",
+          "start": {
+            "x": 10,
+            "y": 0
+          },
+          "end": {
+            "x": 10,
+            "y": 8
+          },
+          "thickness": 0.25,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "w-n",
+          "start": {
+            "x": 10,
+            "y": 8
+          },
+          "end": {
+            "x": 0,
+            "y": 8
+          },
+          "thickness": 0.25,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "w-w",
+          "start": {
+            "x": 0,
+            "y": 8
+          },
+          "end": {
+            "x": 0,
+            "y": 0
+          },
+          "thickness": 0.25,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "i-c1",
+          "start": {
+            "x": 0,
+            "y": 3.5
+          },
+          "end": {
+            "x": 10,
+            "y": 3.5
+          },
+          "thickness": 0.1,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "i-c2",
+          "start": {
+            "x": 0,
+            "y": 4.5
+          },
+          "end": {
+            "x": 10,
+            "y": 4.5
+          },
+          "thickness": 0.1,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "i-s",
+          "start": {
+            "x": 5,
+            "y": 0
+          },
+          "end": {
+            "x": 5,
+            "y": 3.5
+          },
+          "thickness": 0.1,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        },
+        {
+          "id": "i-n",
+          "start": {
+            "x": 5,
+            "y": 4.5
+          },
+          "end": {
+            "x": 5,
+            "y": 8
+          },
+          "thickness": 0.1,
+          "height": 2.5,
+          "materialId": "mat-plaster"
+        }
+      ],
+      "openings": [
+        {
+          "id": "w-s-n25",
+          "wallId": "w-s",
+          "kind": "window",
+          "offset": 2.5,
+          "width": 1.4,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-s-n26",
+          "wallId": "w-s",
+          "kind": "window",
+          "offset": 7.5,
+          "width": 0.6,
+          "height": 0.6,
+          "sillHeight": 1.3
+        },
+        {
+          "id": "w-e-n27",
+          "wallId": "w-e",
+          "kind": "window",
+          "offset": 2,
+          "width": 0.6,
+          "height": 0.6,
+          "sillHeight": 1.3
+        },
+        {
+          "id": "w-e-n28",
+          "wallId": "w-e",
+          "kind": "window",
+          "offset": 4,
+          "width": 0.8,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-e-n29",
+          "wallId": "w-e",
+          "kind": "window",
+          "offset": 6.25,
+          "width": 1.2,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-n-n30",
+          "wallId": "w-n",
+          "kind": "window",
+          "offset": 2.5,
+          "width": 1.4,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-n-n31",
+          "wallId": "w-n",
+          "kind": "window",
+          "offset": 7.5,
+          "width": 1.4,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-w-n32",
+          "wallId": "w-w",
+          "kind": "window",
+          "offset": 1.75,
+          "width": 1.2,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "w-w-n33",
+          "wallId": "w-w",
+          "kind": "window",
+          "offset": 6,
+          "width": 1.2,
+          "height": 1.2,
+          "sillHeight": 0.9
+        },
+        {
+          "id": "i-c1-d34",
+          "wallId": "i-c1",
+          "kind": "door",
+          "offset": 2.5,
+          "width": 0.9,
+          "height": 2.1,
+          "sillHeight": 0
+        },
+        {
+          "id": "i-c1-d35",
+          "wallId": "i-c1",
+          "kind": "door",
+          "offset": 7.5,
+          "width": 0.8,
+          "height": 2.1,
+          "sillHeight": 0
+        },
+        {
+          "id": "i-c2-d36",
+          "wallId": "i-c2",
+          "kind": "door",
+          "offset": 2.5,
+          "width": 0.9,
+          "height": 2.1,
+          "sillHeight": 0
+        },
+        {
+          "id": "i-c2-d37",
+          "wallId": "i-c2",
+          "kind": "door",
+          "offset": 7.5,
+          "width": 0.9,
+          "height": 2.1,
+          "sillHeight": 0
+        }
+      ],
+      "rooms": [
+        {
+          "id": "r-bed1",
+          "name": "Master bedroom",
+          "polygon": [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 5,
+              "y": 0
+            },
+            {
+              "x": 5,
+              "y": 3.5
+            },
+            {
+              "x": 0,
+              "y": 3.5
+            }
+          ],
+          "floorMaterialId": "mat-carpet"
+        },
+        {
+          "id": "r-bath",
+          "name": "Bathroom",
+          "polygon": [
+            {
+              "x": 5,
+              "y": 0
+            },
+            {
+              "x": 10,
+              "y": 0
+            },
+            {
+              "x": 10,
+              "y": 3.5
+            },
+            {
+              "x": 5,
+              "y": 3.5
+            }
+          ],
+          "floorMaterialId": "mat-tile"
+        },
+        {
+          "id": "r-land",
+          "name": "Landing",
+          "polygon": [
+            {
+              "x": 0,
+              "y": 3.5
+            },
+            {
+              "x": 10,
+              "y": 3.5
+            },
+            {
+              "x": 10,
+              "y": 4.5
+            },
+            {
+              "x": 0,
+              "y": 4.5
+            }
+          ],
+          "floorMaterialId": "mat-oak"
+        },
+        {
+          "id": "r-bed2",
+          "name": "Bedroom 2",
+          "polygon": [
+            {
+              "x": 0,
+              "y": 4.5
+            },
+            {
+              "x": 5,
+              "y": 4.5
+            },
+            {
+              "x": 5,
+              "y": 8
+            },
+            {
+              "x": 0,
+              "y": 8
+            }
+          ],
+          "floorMaterialId": "mat-carpet"
+        },
+        {
+          "id": "r-bed3",
+          "name": "Bedroom 3",
+          "polygon": [
+            {
+              "x": 5,
+              "y": 4.5
+            },
+            {
+              "x": 10,
+              "y": 4.5
+            },
+            {
+              "x": 10,
+              "y": 8
+            },
+            {
+              "x": 5,
+              "y": 8
+            }
+          ],
+          "floorMaterialId": "mat-carpet"
+        }
+      ]
+    }
+  ],
+  "materials": {
+    "mat-plaster": {
+      "id": "mat-plaster",
+      "name": "Plaster white",
+      "color": "#f2efe8",
+      "roughness": 0.9,
+      "kind": "wall"
+    },
+    "mat-brick": {
+      "id": "mat-brick",
+      "name": "Brick red",
+      "color": "#a8553f",
+      "roughness": 0.85,
+      "kind": "wall"
+    },
+    "mat-timber": {
+      "id": "mat-timber",
+      "name": "Timber",
+      "color": "#b58b5a",
+      "roughness": 0.7,
+      "kind": "wall"
+    },
+    "mat-concrete": {
+      "id": "mat-concrete",
+      "name": "Concrete",
+      "color": "#9a9a96",
+      "roughness": 0.95,
+      "kind": "any"
+    },
+    "mat-slate": {
+      "id": "mat-slate",
+      "name": "Slate roof",
+      "color": "#4a5260",
+      "roughness": 0.6,
+      "kind": "roof"
+    },
+    "mat-oak": {
+      "id": "mat-oak",
+      "name": "Oak floor",
+      "color": "#c49a62",
+      "roughness": 0.55,
+      "kind": "floor"
+    },
+    "mat-tile": {
+      "id": "mat-tile",
+      "name": "Tile",
+      "color": "#d8d4cc",
+      "roughness": 0.35,
+      "kind": "floor"
+    },
+    "mat-carpet": {
+      "id": "mat-carpet",
+      "name": "Carpet",
+      "color": "#8c8f9a",
+      "roughness": 1,
+      "kind": "floor"
+    },
+    "mat-glass": {
+      "id": "mat-glass",
+      "name": "Window glass",
+      "color": "#a9d3e8",
+      "roughness": 0.05,
+      "kind": "any"
+    }
+  },
+  "underlays": [],
+  "roof": {
+    "type": "gable",
+    "pitchDeg": 35,
+    "overhang": 0.4,
+    "materialId": "mat-slate",
+    "ridgeAxis": "auto"
+  },
+  "meta": {
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "modifiedAt": "2026-01-01T00:00:00.000Z"
+  }
+}
