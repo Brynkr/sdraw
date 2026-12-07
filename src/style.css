@@ -102,3 +102,16 @@ input.bad { border-color: var(--danger) !important; background: #fff4f4 !importa
 #zoom-fit { min-width: 54px; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1100px) { #hint { display: none; } }
+
+/* 3D view */
+#view3d { display: none; position: relative; flex: 1; min-width: 0; overflow: hidden; background: #cfe3f2; border-left: 1px solid var(--border); }
+#view3d canvas { position: absolute; inset: 0; display: block; outline: none; }
+#main.split3d #view3d { display: block; }
+#main.only3d #view3d { display: block; border-left: none; }
+#main.only3d #stage { display: none; }
+.view3d-bar { position: absolute; top: 8px; left: 8px; z-index: 2; display: flex; gap: 4px; flex-wrap: wrap; }
+.view3d-bar button { border: 1px solid rgba(0,0,0,.12); background: rgba(255,255,255,.9); border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 12px; }
+.view3d-bar button:hover { background: #fff; }
+.view3d-bar button.toggle { color: var(--muted); }
+.view3d-bar button.toggle.on { background: var(--accent-soft); border-color: #b9d6ff; color: #0058c4; }
+.view3d-note { position: absolute; bottom: 8px; left: 8px; z-index: 2; font-size: 11px; color: #4a5866; background: rgba(255,255,255,.7); padding: 2px 6px; border-radius: 4px; pointer-events: none; }

@@ -31,6 +31,16 @@ Plain numbers use the drawing's units. You can add a unit to any value (`mm`, `c
 
 **Joined walls stay joined.** Moving a wall, or dragging one of its ends, stretches the walls whose ends meet it. Doors and windows keep their place on the plan. (Walls that meet in a T, against the middle of another wall, don't follow yet.)
 
+**3D view.**
+- Press F3, or View → Show 3D View, to see the plan as a 3D house beside the drawing. Shift+F3 shows the 3D view on its own.
+- It rebuilds live as you draw. Drag to orbit, right-drag to pan, scroll to zoom. The buttons give Iso/Top/Front/Back/Left/Right views and switch the roof on or off.
+- With nothing selected, the properties panel has a **3D model** section: default wall height, plus roof type (none/flat/gable/hip), pitch and overhang.
+- Walls have their own Height (3D). Doors and windows have a height and sill; defaults are 2100 mm doors and 1200 mm windows on a 900 mm sill.
+- Tick **Room (floor in 3D)** on a rectangle or closed polyline to give it a floor and a name. Without rooms, a floor is laid under all the walls.
+- Hide a layer to leave its shapes out of the 3D view.
+
+**HouseRotator.** File → Export for HouseRotator writes a `.house.json` that HouseRotator opens directly. File → Export 3D Model writes a `.glb` for any glTF viewer. The 3D geometry comes from HouseRotator's own core (walls around openings, slabs, roofs), copied into `src/house3d/core`; see the README there for the commit it came from.
+
 **Dimensions stay attached.** A dimension placed on a wall or on snapped points follows those shapes when they move.
 
 **Scale.** Line weights (mm) and text sizes (pt) are paper sizes at the drawing scale (default 1:50). Exports come out at true scale: an SVG exported at 1:50 prints at 1:50.
@@ -49,7 +59,7 @@ npm start          # production build in the desktop app
 npm run typecheck
 ```
 
-Code layout (`src/`):
+Code layout (`src/`); the 3D view and HouseRotator export are in `src/house3d/` (`adapter.ts` converts the drawing, `viewer.ts` draws it with three.js, `core/` is HouseRotator's geometry):
 - `model.ts`: shapes, layers, geometry and attached dimensions
 - `render.ts`: canvas drawing
 - `export.ts`: SVG/PNG

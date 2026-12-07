@@ -21,10 +21,13 @@ export interface Anchor extends Pt { ref?: { id: string; key: string } }
 
 interface Base { id: string; layer: string; style: Style }
 export interface LineShape extends Base { type: 'line'; a: Pt; b: Pt }
-export interface WallShape extends Base { type: 'wall'; a: Pt; b: Pt; thickness: number }
-export interface RectShape extends Base { type: 'rect'; x: number; y: number; w: number; h: number }
+/** height: mm, for 3D; missing = the drawing's default wall height. */
+export interface WallShape extends Base { type: 'wall'; a: Pt; b: Pt; thickness: number; height?: number }
+/** Marks a closed shape as a room: it becomes a floor in 3D. */
+export interface RoomInfo { name: string }
+export interface RectShape extends Base { type: 'rect'; x: number; y: number; w: number; h: number; room?: RoomInfo }
 export interface EllipseShape extends Base { type: 'ellipse'; cx: number; cy: number; rx: number; ry: number }
-export interface PolyShape extends Base { type: 'poly'; pts: Pt[]; closed: boolean }
+export interface PolyShape extends Base { type: 'poly'; pts: Pt[]; closed: boolean; room?: RoomInfo }
 /** Text: (x, y) is the top-left corner; size is in points on paper. */
 export interface TextShape extends Base { type: 'text'; x: number; y: number; text: string; size: number }
 export type DimMode = 'aligned' | 'h' | 'v';
@@ -38,6 +41,15 @@ export type OpeningKind = 'door' | 'window' | 'opening';
  */
 export interface OpeningShape extends Base {
   type: 'opening'; kind: OpeningKind; wall: string; t: number; width: number; hinge: 'start' | 'end'; side: 1 | -1;
+  /** 3D only, mm. Missing = defaults for the kind (see openingHeights). */
+  height?: number;
+  sill?: number;
+}
+
+/** Height and sill (mm) of an opening, filling in defaults by kind. */
+export function openingHeights(o: OpeningShape): { height: number; sill: number } {
+  const d = o.kind === 'window' ? { height: 1200, sill: 900 } : { height: 2100, sill: 0 };
+  return { height: o.height ?? d.height, sill: o.sill ?? d.sill };
 }
 
 export type Shape = LineShape | WallShape | RectShape | EllipseShape | PolyShape | TextShape | DimShape | OpeningShape;
@@ -57,7 +69,24 @@ export interface Doc {
   layers: Layer[]; // bottom to top
   activeLayer: string;
   shapes: Shape[]; // drawing order within a layer
+  /** Settings for the 3D view and .house.json export. Missing in older files. */
+  model3d?: Model3D;
 }
+
+export type RoofType = 'none' | 'flat' | 'gable' | 'hip';
+export interface Model3D {
+  wallHeight: number; // mm
+  roof: RoofType;
+  roofPitch: number; // degrees
+  roofOverhang: number; // mm
+}
+
+export function defaultModel3D(units: Units): Model3D {
+  const imp = units === 'in' || units === 'ft';
+  return { wallHeight: imp ? 2438.4 : 2400, roof: 'gable', roofPitch: 25, roofOverhang: imp ? 457.2 : 450 };
+}
+
+export const model3d = (doc: Doc): Model3D => doc.model3d ?? defaultModel3D(doc.units);
 
 let idCounter = 0;
 export const newId = () => Date.now().toString(36) + (idCounter++).toString(36) + Math.random().toString(36).slice(2, 6);
@@ -89,7 +118,7 @@ export function newDoc(units: Units = 'mm'): Doc {
   }));
   return {
     app: 'sdraw', version: 1, units, scale: 50, grid: g.grid, gridMajor: g.major,
-    layers, activeLayer: layers[0].id, shapes: [],
+    layers, activeLayer: layers[0].id, shapes: [], model3d: defaultModel3D(units),
   };
 }
 
@@ -552,5 +581,6 @@ export function validateDoc(raw: unknown): Doc {
   d.scale ||= 50;
   d.grid ||= defaultGrid(d.units).grid;
   d.gridMajor ||= defaultGrid(d.units).major;
+  if (d.model3d) d.model3d = { ...defaultModel3D(d.units), ...d.model3d };
   return d;
 }

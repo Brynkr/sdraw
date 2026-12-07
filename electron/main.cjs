@@ -33,7 +33,10 @@ let allowClose = false;
 let pendingOpen = null; // file passed by the OS before the window was ready
 
 // One running copy; opening another .sdraw hands it to the existing window.
-if (!app.requestSingleInstanceLock()) {
+// Smoke tests run beside a normal copy, so they skip the one-copy rule (and its separate profile).
+if (smoke) {
+  app.setPath('userData', path.join(app.getPath('temp'), 'sdraw-smoke'));
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
@@ -85,6 +88,9 @@ function buildMenu() {
         item('Export as SVG…', 'exportSvg', 'CmdOrCtrl+E'),
         item('Export as PNG…', 'exportPng', 'CmdOrCtrl+Shift+E'),
         { type: 'separator' },
+        item('Export for HouseRotator (.house.json)…', 'exportHouse'),
+        item('Export 3D Model (GLB)…', 'exportGlb'),
+        { type: 'separator' },
         isMac ? { role: 'close' } : item('Exit', 'close', 'Alt+F4', { registerAccelerator: false }),
       ],
     },
@@ -128,6 +134,9 @@ function buildMenu() {
         item('Zoom to Selection', 'zoomSelection', 'CmdOrCtrl+2'),
         item('Actual Printed Size', 'zoomActual', 'CmdOrCtrl+1'),
         { type: 'separator' },
+        item('Show 3D View', 'view3d', 'F3', { registerAccelerator: false }),
+        item('3D View Only', 'view3dOnly', 'Shift+F3', { registerAccelerator: false }),
+        { type: 'separator' },
         item('Show Grid', 'toggleGrid', "CmdOrCtrl+'"),
         item('Snap to Grid', 'toggleSnap', 'CmdOrCtrl+Shift+\''),
         { type: 'separator' },
@@ -157,6 +166,7 @@ function showShortcuts() {
       'Tools: V select · H pan · W wall · O door · N window · L line · P polyline · R rectangle · E ellipse · D dimension · T text',
       'Doors & windows: click a wall; point at either side to choose the swing; Tab flips the hinge; type a distance from the nearer wall end.',
       'Moving a wall, or dragging its end, stretches the walls joined to it.',
+      'F3: show/hide the 3D view beside the plan · Shift+F3: 3D on its own.',
       '',
       'While drawing, just type a length and press Enter — e.g. 3600, 3.6m, 12\'6", or 3600<90 for an angle.',
       'Rectangles take a size: 3600, 2400.',
@@ -197,11 +207,20 @@ function createWindow() {
   win.once('ready-to-show', () => { if (!smoke) win?.show(); });
   if (smoke) {
     win.webContents.on('console-message', (e) => console.log(`[renderer ${e.level}] ${e.message}`));
+    win.webContents.on('render-process-gone', (_e, d) => { console.log('SMOKE renderer gone', JSON.stringify(d)); app.exit(1); });
     win.webContents.once('did-finish-load', async () => {
       const report = await win.webContents.executeJavaScript(
-        `new Promise(r => setTimeout(() => r({ title: document.title, bridge: !!window.sdraw, platform: window.sdraw && window.sdraw.platform, tools: document.querySelectorAll('#toolbar .tool').length, canvas: document.getElementById('canvas').width }), 500))`);
+        `new Promise(r => setTimeout(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3' })); // open the 3D view
+          setTimeout(() => {
+            const c3 = document.querySelector('#view3d canvas');
+            r({ title: document.title, bridge: !!window.sdraw, platform: window.sdraw && window.sdraw.platform,
+                tools: document.querySelectorAll('#toolbar .tool').length, canvas: document.getElementById('canvas').width,
+                view3d: !!c3, webgl: !!(c3 && (c3.getContext('webgl2') || c3.getContext('webgl'))) });
+          }, 2000);
+        }, 500))`).catch((err) => ({ error: String(err) }));
       console.log('SMOKE', JSON.stringify(report));
-      app.exit(0);
+      app.exit(report.error ? 1 : 0);
     });
   }
 

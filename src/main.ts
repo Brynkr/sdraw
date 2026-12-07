@@ -43,6 +43,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (inField(e.target)) return;
+  if (e.key === 'F3') {
+    e.preventDefault();
+    run(e.shiftKey ? 'view3dOnly' : 'view3d');
+    return;
+  }
   const tool = currentTool();
   if (tool.key(e)) { e.preventDefault(); return; }
   if (routeToMeasure(e)) return;

@@ -24,6 +24,8 @@ export const app = {
   textSize: 10,
   snap: { grid: true, points: true, angles: true },
   showGrid: true,
+  /** 3D view: hidden, beside the plan, or on its own. */
+  view3d: 'off' as 'off' | 'split' | 'only',
   filePath: null as string | null,
   fileName: 'Untitled',
   savedSnapshot: '',

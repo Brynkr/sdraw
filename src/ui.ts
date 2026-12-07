@@ -2,6 +2,7 @@
 
 import { setUnitDefaults } from './app';
 import { app, onChange, mutate, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
+import { Model3D, RoofType, model3d, openingHeights } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
 import { Units, UNIT_LABEL, formatLen, formatField, parseLen, defaultGrid, isImperial } from './units';
 import { dist, angleDeg, dirFromDeg, add, mul } from './geom';
@@ -151,10 +152,12 @@ function geometryFields(s: Shape): Node[] {
           numField('Angle', 'ang', +ang.toFixed(2), (v) => edit((x) => { const t = x as typeof s; t.b = add(t.a, mul(dirFromDeg(v), L)); }), '°')),
       ];
       if (s.type === 'wall') {
-        out.push(lenField('Thickness', 'thick', s.thickness, (v) => {
-          app.wallThickness = v;
-          edit((x) => { if (x.type === 'wall') x.thickness = v; });
-        }, { min: 1 }));
+        out.push(h('div', { class: 'row2' },
+          lenField('Thickness', 'thick', s.thickness, (v) => {
+            app.wallThickness = v;
+            edit((x) => { if (x.type === 'wall') x.thickness = v; });
+          }, { min: 1 }),
+          wallHeightField(s.height)));
       }
       return out;
     }
@@ -167,6 +170,7 @@ function geometryFields(s: Shape): Node[] {
           lenField('Width', 'w', s.w, (v) => edit((x) => { (x as typeof s).w = v; }), { min: 0.001 }),
           lenField('Height', 'h', s.h, (v) => edit((x) => { (x as typeof s).h = v; }), { min: 0.001 })),
         readout('Area', areaText(s.w * s.h)),
+        ...roomFields(s),
       ];
     case 'ellipse':
       return [
@@ -189,6 +193,7 @@ function geometryFields(s: Shape): Node[] {
         readout('Points', String(s.pts.length)),
         readout(s.closed ? 'Perimeter' : 'Length', formatLen(per, u())),
         s.closed ? readout('Area', areaText(polyArea(s.pts))) : null,
+        ...(s.closed ? roomFields(s) : []),
       ].filter(Boolean) as Node[];
     }
     case 'text': {
@@ -215,6 +220,10 @@ function geometryFields(s: Shape): Node[] {
           if (s.kind === 'door') app.doorWidth = v; else if (s.kind === 'window') app.windowWidth = v;
           setO((o, L) => { o.width = Math.min(v, L); o.t = clampT(o.t, o.width, L); });
         }, { min: 10 }),
+        h('div', { class: 'row2' },
+          lenField(s.kind === 'window' ? 'Window height' : 'Height', 'oh', openingHeights(s).height,
+            (v) => setO((o) => { o.height = v; }), { min: 10 }),
+          lenField('Sill height', 'osill', openingHeights(s).sill, (v) => setO((o) => { o.sill = v; }), { min: 0 })),
         h('div', { class: 'row2' },
           lenField('From start', 'e0', e0, (v) => setO((o, L) => { o.t = clampT(v + o.width / 2, o.width, L); }), { min: 0 }),
           lenField('From end', 'e1', e1, (v) => setO((o, L) => { o.t = clampT(L - v - o.width / 2, o.width, L); }), { min: 0 })),
@@ -273,6 +282,46 @@ function styleFields(shapes: Shape[]): Node[] {
   return out;
 }
 
+/** Wall height for 3D; blank height means "use the drawing's default". */
+function wallHeightField(height: number | undefined) {
+  return lenField('Height (3D)', 'wh', height ?? model3d(app.doc).wallHeight, (v) => edit((x) => {
+    if (x.type === 'wall') x.height = Math.abs(v - model3d(app.doc).wallHeight) < 1e-6 ? undefined : v;
+  }), { min: 10 });
+}
+
+/** A closed shape can be marked as a room, which gives it a floor in 3D. */
+function roomFields(s: Extract<Shape, { type: 'rect' | 'poly' }>): Node[] {
+  const on = h('input', { type: 'checkbox', checked: !!s.room, 'data-key': 'room' });
+  on.addEventListener('change', () => edit((x) => {
+    if (x.type !== 'rect' && x.type !== 'poly') return;
+    if (on.checked) x.room = { name: x.room?.name ?? 'Room' }; else delete x.room;
+  }));
+  const out: Node[] = [h('label', { class: 'check', title: 'Rooms get a floor in the 3D view and are exported to HouseRotator' }, on, 'Room (floor in 3D)')];
+  if (s.room) {
+    const name = h('input', { type: 'text', value: s.room.name, 'data-key': 'roomname' });
+    name.addEventListener('change', () => edit((x) => { if ((x.type === 'rect' || x.type === 'poly') && x.room) x.room.name = name.value.trim() || 'Room'; }));
+    out.push(h('label', { class: 'field' }, h('span', {}, 'Room name'), name));
+  }
+  return out;
+}
+
+function model3dFields(): Node[] {
+  const d = app.doc;
+  const m = model3d(d);
+  const set = (patch: Partial<Model3D>) => mutate(() => { d.model3d = { ...model3d(d), ...patch }; });
+  return [
+    lenField('Default wall height', 'm3-wh', m.wallHeight, (v) => set({ wallHeight: v }), { min: 100 }),
+    selectField<RoofType>('Roof', 'm3-roof', m.roof, [['none', 'None'], ['flat', 'Flat'], ['gable', 'Gable'], ['hip', 'Hip']], (v) => set({ roof: v })),
+    m.roof === 'gable' || m.roof === 'hip'
+      ? h('div', { class: 'row2' },
+        numField('Pitch', 'm3-pitch', m.roofPitch, (v) => { if (v > 0 && v < 80) set({ roofPitch: v }); }, '°', 1),
+        lenField('Overhang', 'm3-over', m.roofOverhang, (v) => set({ roofOverhang: v }), { min: 0 }))
+      : lenField('Overhang', 'm3-over', m.roofOverhang, (v) => set({ roofOverhang: v }), { min: 0 }),
+    h('div', { class: 'buttons' },
+      h('button', { onclick: () => run('view3d'), title: 'Show or hide the 3D view (F3)' }, app.view3d === 'off' ? 'Show 3D view' : 'Hide 3D view')),
+  ];
+}
+
 function docFields(): Node[] {
   const d = app.doc;
   const out: Node[] = [
@@ -315,7 +364,7 @@ function toolFields(): Node[] {
 let propsSig = '';
 function refreshProps() {
   const shapes = selectedShapes();
-  const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles]);
+  const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles, app.doc.model3d, app.view3d]);
   if (sig === propsSig) return;
   propsSig = sig;
   const panel = $('props');
@@ -324,7 +373,7 @@ function refreshProps() {
   panel.replaceChildren();
 
   if (!shapes.length) {
-    panel.append(section('Drawing', ...docFields()), ...toolFields());
+    panel.append(section('Drawing', ...docFields()), ...toolFields(), section('3D model', ...model3dFields()));
     panel.append(h('p', { class: 'note' }, 'Select a shape to edit its size, position and style.'));
   } else {
     const types = new Set(shapes.map((s) => s.type));
@@ -517,6 +566,9 @@ function buildTopbar() {
     h('strong', { class: 'brand' }, 'SDraw'),
     btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
     btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
+    btn('Export .house.json', 'exportHouse', 'Export for HouseRotator'), btn('Export GLB', 'exportGlb', 'Export 3D model (GLB)'),
+    h('span', { class: 'sep' }),
+    btn('3D', 'view3d', 'Show or hide the 3D view (F3)'),
     h('span', { class: 'sep' }),
     btn('Undo', 'undo', `Undo (${MOD}Z)`), btn('Redo', 'redo', `Redo (${MOD}⇧Z)`),
     h('span', { id: 'doc-name' }),

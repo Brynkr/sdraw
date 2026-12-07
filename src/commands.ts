@@ -74,6 +74,42 @@ async function exportAs(kind: 'svg' | 'png') {
   }
 }
 
+/** Show the 3D view beside the plan, on its own, or not at all. */
+export async function setView3d(mode: 'off' | 'split' | 'only') {
+  app.view3d = mode;
+  const main = document.getElementById('main')!;
+  main.classList.toggle('split3d', mode === 'split');
+  main.classList.toggle('only3d', mode === 'only');
+  changed();
+  if (mode !== 'off') {
+    try {
+      (await import('./house3d/panel')).show();
+    } catch (e) {
+      showError(`Could not start the 3D view: ${(e as Error).message}`);
+    }
+  }
+}
+
+async function exportHouse() {
+  closeTextEditor(true);
+  const { toHouseProject } = await import('./house3d/adapter');
+  const { project } = toHouseProject(app.doc, baseName());
+  await exportFile(`${baseName()}.house.json`, JSON.stringify(project, null, 2),
+    { name: 'HouseRotator project', extensions: ['json'] }, 'application/json');
+}
+
+async function exportGlb() {
+  closeTextEditor(true);
+  try {
+    const [{ toHouseProject }, { houseToGLB }] = await Promise.all([import('./house3d/adapter'), import('./house3d/viewer')]);
+    const { project, plainOpenings } = toHouseProject(app.doc, baseName());
+    const glb = await houseToGLB(project, { showRoof: true, plainOpenings });
+    await exportFile(`${baseName()}.glb`, new Uint8Array(glb), { name: '3D model (glTF binary)', extensions: ['glb'] }, 'model/gltf-binary');
+  } catch (e) {
+    showError(`3D export failed: ${(e as Error).message}`);
+  }
+}
+
 const inField = () => {
   const el = document.activeElement;
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
@@ -116,6 +152,10 @@ export async function run(cmd: string) {
     case 'zoomSelection': return zoomToFit(true);
     case 'zoomActual': return zoomActualSize();
     case 'toggleGrid': app.showGrid = !app.showGrid; return changed();
+    case 'view3d': return setView3d(app.view3d === 'off' ? 'split' : 'off');
+    case 'view3dOnly': return setView3d(app.view3d === 'only' ? 'split' : 'only');
+    case 'exportHouse': return exportHouse();
+    case 'exportGlb': return exportGlb();
     case 'toggleSnap': app.snap.grid = !app.snap.grid; return changed();
   }
 }

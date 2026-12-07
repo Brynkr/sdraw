@@ -1,7 +1,7 @@
 {
   "name": "sdraw",
   "productName": "SDraw",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Simple, precise drawing for floor plans and diagrams",
   "author": {
     "name": "SDraw",
@@ -96,6 +96,7 @@
     }
   },
   "devDependencies": {
+    "@types/three": "^0.170.0",
     "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
     "electron": "^45.6.1",
@@ -105,5 +106,8 @@
     "wait-on": "^9.5.1"
   },
   "desktopName": "sdraw.desktop",
-  "homepage": "https://example.com/sdraw"
+  "homepage": "https://example.com/sdraw",
+  "dependencies": {
+    "three": "^0.170.0"
+  }
 }
