@@ -2,7 +2,7 @@
 
 import { Box, emptyBox, unionBox, boxValid } from './geom';
 import { Doc, Shape, Style, WallShape, bounds, isVisible, textHeight, textLines, FONT_FAMILY } from './model';
-import { renderDoc, dimParts, dashArray, wallStrokes, openingParts } from './render';
+import { renderDoc, dimParts, dashArray, wallStrokes, openingParts, roomLabel, boundaryLabels } from './render';
 
 const MARGIN_PAPER_MM = 10;
 
@@ -58,6 +58,19 @@ function shapeSVG(doc: Doc, s: Shape): string {
     }
     case 'wall':
       return wallsSVG(doc, [s]);
+    case 'boundary': {
+      const pts = s.pts.map((p) => `${n(p.x)},${n(p.y)}`).join(' ');
+      const labels = boundaryLabels(doc, s).map((l) =>
+        `<text transform="translate(${n(l.at.x)} ${n(l.at.y)}) rotate(${n((l.angle * 180) / Math.PI)})" text-anchor="middle" dominant-baseline="central" font-family='${FONT_FAMILY}' font-size="${n(l.h)}" fill="${s.style.stroke}">${esc(l.text)}</text>`).join('');
+      return `<g><polygon points="${pts}" fill="none" ${strokeAttrs(s.style, doc)}/>${labels}</g>`;
+    }
+    case 'room': {
+      const l = roomLabel(doc, s);
+      const pts = s.pts.map((p) => `${n(p.x)},${n(p.y)}`).join(' ');
+      return `<g><polygon points="${pts}" ${fill(s.style)} ${strokeAttrs(s.style, doc)}/>` +
+        `<text x="${n(l.at.x)}" y="${n(l.at.y - l.h * 0.6)}" text-anchor="middle" dominant-baseline="central" font-family='${FONT_FAMILY}' font-weight="600" font-size="${n(l.h)}" fill="#5b616b">${esc(l.name)}</text>` +
+        `<text x="${n(l.at.x)}" y="${n(l.at.y + l.h * 0.6)}" text-anchor="middle" dominant-baseline="central" font-family='${FONT_FAMILY}' font-size="${n(l.h * 0.85)}" fill="#5b616b">${esc(l.area)}</text></g>`;
+    }
     case 'opening': {
       const p = openingParts(doc, s);
       if (!p) return '';
@@ -91,12 +104,13 @@ export function toSVG(doc: Doc): string {
   ];
   for (const layer of doc.layers) {
     if (!layer.visible) continue;
-    const shapes = doc.shapes.filter((s) => s.layer === layer.id);
+    const shapes = doc.shapes.filter((s) => s.layer === layer.id && s.level === doc.activeLevel);
     if (!shapes.length) continue;
     out.push(`<g id="${esc(layer.name.replace(/\s+/g, '_'))}">`);
+    for (const s of shapes) if (s.type === 'room') out.push(shapeSVG(doc, s));
     const walls = shapes.filter((s): s is WallShape => s.type === 'wall');
     if (walls.length) out.push(wallsSVG(doc, walls));
-    for (const s of shapes) if (s.type !== 'wall') out.push(shapeSVG(doc, s));
+    for (const s of shapes) if (s.type !== 'wall' && s.type !== 'room') out.push(shapeSVG(doc, s));
     out.push('</g>');
   }
   out.push('</svg>');

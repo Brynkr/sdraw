@@ -1,18 +1,21 @@
 import './style.css';
-import { app, changed, markSaved, moveSelection } from './app';
+import { app, changed, markSaved, moveSelection, isDirty } from './app';
 import { initCanvas, setSpaceDown, zoomToFit } from './canvas';
 import { initUI, routeToMeasure, TOOL_KEYS } from './ui';
 import { currentTool, setTool, closeTextEditor } from './tools';
-import { run, openPath } from './commands';
+import { run, openPath, openData } from './commands';
 import { desktop, isMac } from './platform';
 import { effectiveGrid } from './snap';
+import { offerRestore, startAutosave } from './autosave';
 
 document.documentElement.classList.add(isMac ? 'mac' : 'not-mac');
 if (desktop) document.documentElement.classList.add('desktop');
 
 initUI();
 initCanvas();
-markSaved(null, 'Untitled');
+// Restore unsaved work from last time, if any (otherwise start a fresh, clean drawing).
+const restored = offerRestore();
+if (!restored) markSaved(null, 'Untitled');
 setTool('select');
 
 const inField = (t: EventTarget | null) =>
@@ -86,12 +89,29 @@ if (desktop) {
 } else {
   window.addEventListener('beforeunload', (e) => {
     closeTextEditor(true);
-    if (JSON.stringify(app.doc) !== app.savedSnapshot) e.preventDefault();
+    if (isDirty()) e.preventDefault();
   });
 }
 
+startAutosave();
+
 requestAnimationFrame(() => {
+  if (restored) changed();
   zoomToFit();
   changed();
   document.getElementById('canvas')?.focus();
+});
+
+// Drop a drawing to open it, or a PDF/image/DXF to import it.
+window.addEventListener('dragover', (e) => { e.preventDefault(); });
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer?.files?.[0];
+  if (!f) return;
+  if (/\.(sdraw|json)$/i.test(f.name)) {
+    if (isDirty() && !confirm(`Discard unsaved changes to “${app.fileName}”?`)) return;
+    openData(await f.text(), null, f.name);
+  } else {
+    (await import('./imports')).importData(f.name, await f.arrayBuffer());
+  }
 });

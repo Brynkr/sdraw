@@ -1,7 +1,7 @@
 // Snapping: key points, intersections, alignment, angles and grid.
 
 import { Pt, add, sub, mul, dot, dist, angleDeg, dirFromDeg, distToSeg, segIntersect } from './geom';
-import { keyPoints, segments, isVisible, Seg, KeyPt } from './model';
+import { keyPoints, segments, isVisible, layerShown, levelBelow, Seg, KeyPt } from './model';
 import { app } from './app';
 
 export type SnapKind = 'end' | 'mid' | 'center' | 'corner' | 'quad' | 'origin' | 'intersection' | 'angle' | 'align' | 'grid' | 'none';
@@ -49,7 +49,10 @@ export function snap(raw: Pt, o: SnapOpts = {}): SnapResult {
   const { doc, view, snap: opts } = app;
   if (o.free) return { p: raw, kind: 'none', guides: [] };
   const tol = SNAP_PX / view.z;
-  const shapes = doc.shapes.filter((s) => s.type !== 'dim' && isVisible(doc, s) && !o.exclude?.has(s.id));
+  // Points on the storey below can be snapped to (to stack walls), but nothing attaches to them.
+  const below = levelBelow(doc);
+  const shapes = doc.shapes.filter((s) => s.type !== 'dim' && !o.exclude?.has(s.id)
+    && (isVisible(doc, s) || (!!below && s.level === below.id && layerShown(doc, s) && s.type !== 'text')));
 
   // 1. Named points and intersections win.
   if (opts.points) {
@@ -64,7 +67,8 @@ export function snap(raw: Pt, o: SnapOpts = {}): SnapResult {
     }
     if (best) {
       return {
-        p: { ...best.kp.p }, kind: best.kp.kind, ref: { id: best.id, key: best.kp.key }, guides: [],
+        p: { ...best.kp.p }, kind: best.kp.kind, guides: [],
+        ...(shapes.find((x) => x.id === best!.id)?.level === doc.activeLevel ? { ref: { id: best.id, key: best.kp.key } } : {}),
         label: LABEL[best.kp.kind],
       };
     }

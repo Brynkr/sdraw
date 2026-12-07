@@ -5,6 +5,10 @@ import {
   Pt, Box, add, sub, mul, dot, dist, mid, norm, perp, distToSeg, pointInPoly, boxOf, extendBox, emptyBox,
 } from './geom';
 import { Units, defaultGrid } from './units';
+import type { Material, LowerRoofSettings, FenceSpec } from './hr/core/model';
+import { defaultMaterials, DEFAULT_WALL_MATERIAL_ID, DEFAULT_FLOOR_MATERIAL_ID, DEFAULT_ROOF_MATERIAL_ID } from './hr/core/defaults';
+
+export type { Material, LowerRoofSettings, FenceSpec };
 
 export type Dash = 'solid' | 'dashed' | 'dotted';
 
@@ -19,15 +23,16 @@ export interface Style {
 /** A dimension end: a fixed point, optionally attached to a key point of another shape. */
 export interface Anchor extends Pt { ref?: { id: string; key: string } }
 
-interface Base { id: string; layer: string; style: Style }
+/** layer = what kind of thing (drawing organisation); level = which storey it is on. */
+interface Base { id: string; layer: string; level: string; style: Style }
 export interface LineShape extends Base { type: 'line'; a: Pt; b: Pt }
-/** height: mm, for 3D; missing = the drawing's default wall height. */
-export interface WallShape extends Base { type: 'wall'; a: Pt; b: Pt; thickness: number; height?: number }
-/** Marks a closed shape as a room: it becomes a floor in 3D. */
-export interface RoomInfo { name: string }
-export interface RectShape extends Base { type: 'rect'; x: number; y: number; w: number; h: number; room?: RoomInfo }
+/** height: mm, for 3D; missing = its storey's wall height. material: id in doc.materials. */
+export interface WallShape extends Base { type: 'wall'; a: Pt; b: Pt; thickness: number; height?: number; material?: string }
+export interface RectShape extends Base { type: 'rect'; x: number; y: number; w: number; h: number }
+/** A room: a named floor area (a floor slab in 3D). */
+export interface RoomShape extends Base { type: 'room'; pts: Pt[]; name: string; floor?: string }
 export interface EllipseShape extends Base { type: 'ellipse'; cx: number; cy: number; rx: number; ry: number }
-export interface PolyShape extends Base { type: 'poly'; pts: Pt[]; closed: boolean; room?: RoomInfo }
+export interface PolyShape extends Base { type: 'poly'; pts: Pt[]; closed: boolean }
 /** Text: (x, y) is the top-left corner; size is in points on paper. */
 export interface TextShape extends Base { type: 'text'; x: number; y: number; text: string; size: number }
 export type DimMode = 'aligned' | 'h' | 'v';
@@ -52,14 +57,59 @@ export function openingHeights(o: OpeningShape): { height: number; sill: number 
   return { height: o.height ?? d.height, sill: o.sill ?? d.sill };
 }
 
-export type Shape = LineShape | WallShape | RectShape | EllipseShape | PolyShape | TextShape | DimShape | OpeningShape;
+/**
+ * The land boundary (one per drawing): a closed outline with fences. fence = the default for
+ * every side; pts[i].fence overrides the side from pts[i] to pts[i+1]. Fence heights in mm.
+ */
+export interface BoundaryShape extends Base { type: 'boundary'; pts: BoundaryPoint[]; fence: FenceSpec; showLine: boolean }
+
+export type Shape = LineShape | WallShape | RectShape | EllipseShape | PolyShape | TextShape | DimShape | OpeningShape | RoomShape | BoundaryShape;
 export type ShapeType = Shape['type'];
 
 export interface Layer { id: string; name: string; visible: boolean; locked: boolean }
 
+/** A storey. Lengths in mm. */
+export interface Level {
+  id: string;
+  name: string;
+  elevation: number; // floor level above ground
+  height: number; // default wall height
+  slab: number; // floor slab thickness
+  /** Roof over parts of this storey with nothing above. Missing = auto. */
+  lowerRoof?: LowerRoofSettings;
+  /** Eave outline (from PDF detection), mm. */
+  roofOutline?: { rects: { x0: number; y0: number; x1: number; y1: number }[]; overhang: number };
+}
+
+export interface RoofSettings {
+  type: RoofType;
+  pitch: number; // degrees
+  overhang: number; // mm
+  material: string;
+  ridge: 'x' | 'y' | 'auto';
+}
+
+export interface BoundaryPoint extends Pt { fence?: FenceSpec }
+
+/** A traced image (or rasterised PDF page) under one storey's plan. */
+export interface Underlay {
+  id: string;
+  level: string;
+  name: string;
+  dataUrl: string;
+  pixelWidth: number;
+  pixelHeight: number;
+  mmPerPixel: number;
+  x: number; // top-left corner, mm
+  y: number;
+  rotation: number; // degrees
+  opacity: number;
+  visible: boolean;
+}
+
 export interface Doc {
   app: 'sdraw';
-  version: 1;
+  version: 2;
   units: Units;
   /** Drawing scale denominator: 50 means 1:50. */
   scale: number;
@@ -69,31 +119,43 @@ export interface Doc {
   layers: Layer[]; // bottom to top
   activeLayer: string;
   shapes: Shape[]; // drawing order within a layer
-  /** Settings for the 3D view and .house.json export. Missing in older files. */
-  model3d?: Model3D;
+  levels: Level[]; // bottom to top
+  activeLevel: string;
+  materials: Record<string, Material>;
+  roof: RoofSettings;
+  underlays: Underlay[];
 }
 
 export type RoofType = 'none' | 'flat' | 'gable' | 'hip';
-export interface Model3D {
-  wallHeight: number; // mm
-  roof: RoofType;
-  roofPitch: number; // degrees
-  roofOverhang: number; // mm
+
+const imperial = (u: Units) => u === 'in' || u === 'ft';
+export const defaultWallHeight = (u: Units) => (imperial(u) ? 2438.4 : 2400); // 8' or 2.4 m
+export const defaultSlab = (u: Units) => (imperial(u) ? 203.2 : 200);
+
+export function newLevel(units: Units, name = 'Ground floor', elevation = 0): Level {
+  return { id: newId(), name, elevation, height: defaultWallHeight(units), slab: defaultSlab(units) };
 }
 
-export function defaultModel3D(units: Units): Model3D {
-  const imp = units === 'in' || units === 'ft';
-  return { wallHeight: imp ? 2438.4 : 2400, roof: 'gable', roofPitch: 25, roofOverhang: imp ? 457.2 : 450 };
+export function defaultRoof(units: Units): RoofSettings {
+  return { type: 'gable', pitch: 25, overhang: imperial(units) ? 457.2 : 450, material: DEFAULT_ROOF_MATERIAL_ID, ridge: 'auto' };
 }
 
-export const model3d = (doc: Doc): Model3D => doc.model3d ?? defaultModel3D(doc.units);
+export const activeLevelOf = (doc: Doc): Level => doc.levels.find((l) => l.id === doc.activeLevel) ?? doc.levels[0];
+export const levelById = (doc: Doc, id: string) => doc.levels.find((l) => l.id === id);
+/** The storey directly below the active one, if any. */
+export function levelBelow(doc: Doc): Level | null {
+  const i = doc.levels.findIndex((l) => l.id === doc.activeLevel);
+  return i > 0 ? doc.levels[i - 1] : null;
+}
+export const wallMaterial = (w: WallShape) => w.material ?? DEFAULT_WALL_MATERIAL_ID;
+export const roomFloor = (r: RoomShape) => r.floor ?? DEFAULT_FLOOR_MATERIAL_ID;
 
 let idCounter = 0;
 export const newId = () => Date.now().toString(36) + (idCounter++).toString(36) + Math.random().toString(36).slice(2, 6);
 
 export const TYPE_LABEL: Record<ShapeType, string> = {
   line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension',
-  opening: 'Opening',
+  opening: 'Opening', room: 'Room', boundary: 'Land boundary',
 };
 export const OPENING_LABEL: Record<OpeningKind, string> = { door: 'Door', window: 'Window', opening: 'Opening' };
 export const shapeLabel = (s: Shape) => (s.type === 'opening' ? OPENING_LABEL[s.kind] : TYPE_LABEL[s.type]);
@@ -108,17 +170,21 @@ export function defaultStyles(): Record<ShapeType, Style> {
     text: { stroke: '#1d1d1f', strokeWidth: 0.25, fill: null, dash: 'solid' },
     dim: { stroke: '#1f4fa8', strokeWidth: 0.18, fill: null, dash: 'solid' },
     opening: { stroke: '#1d1d1f', strokeWidth: 0.25, fill: null, dash: 'solid' },
+    room: { stroke: '#8a8f98', strokeWidth: 0.13, fill: null, dash: 'dashed' },
+    boundary: { stroke: '#3a7d44', strokeWidth: 0.35, fill: null, dash: 'dashed' },
   };
 }
 
 export function newDoc(units: Units = 'mm'): Doc {
   const g = defaultGrid(units);
-  const layers: Layer[] = ['Walls', 'Furniture', 'Dimensions', 'Notes'].map((name) => ({
+  const layers: Layer[] = ['Site', 'Walls', 'Rooms', 'Furniture', 'Dimensions', 'Notes'].map((name) => ({
     id: newId(), name, visible: true, locked: false,
   }));
+  const level = newLevel(units);
   return {
-    app: 'sdraw', version: 1, units, scale: 50, grid: g.grid, gridMajor: g.major,
-    layers, activeLayer: layers[0].id, shapes: [], model3d: defaultModel3D(units),
+    app: 'sdraw', version: 2, units, scale: 50, grid: g.grid, gridMajor: g.major,
+    layers, activeLayer: layers[1].id, shapes: [],
+    levels: [level], activeLevel: level.id, materials: defaultMaterials(), roof: defaultRoof(units), underlays: [],
   };
 }
 
@@ -163,6 +229,17 @@ export function keyPoints(s: Shape, doc?: Doc): KeyPt[] {
       for (let i = 0; i < n; i++) out.push({ key: 'e' + i, p: mid(s.pts[i], s.pts[(i + 1) % s.pts.length]), kind: 'mid' });
       return out;
     }
+    case 'room': {
+      const out: KeyPt[] = s.pts.map((p, i) => ({ key: 'p' + i, p, kind: 'end' as const }));
+      for (let i = 0; i < s.pts.length; i++) out.push({ key: 'e' + i, p: mid(s.pts[i], s.pts[(i + 1) % s.pts.length]), kind: 'mid' });
+      out.push({ key: 'ctr', p: polyCentroid(s.pts), kind: 'center' });
+      return out;
+    }
+    case 'boundary': {
+      const out: KeyPt[] = s.pts.map((p, i) => ({ key: 'p' + i, p, kind: 'corner' as const }));
+      for (let i = 0; i < s.pts.length; i++) out.push({ key: 'e' + i, p: mid(s.pts[i], s.pts[(i + 1) % s.pts.length]), kind: 'mid' });
+      return out;
+    }
     case 'text':
       return [{ key: 'o', p: { x: s.x, y: s.y }, kind: 'origin' }];
     case 'dim': {
@@ -186,7 +263,8 @@ export function handles(s: Shape, doc: Doc): KeyPt[] {
     case 'line': case 'wall': return keyPoints(s).filter((k) => k.kind === 'end');
     case 'rect': return keyPoints(s).filter((k) => k.kind === 'corner');
     case 'ellipse': return keyPoints(s).filter((k) => k.kind === 'quad');
-    case 'poly': return keyPoints(s).filter((k) => k.kind === 'end');
+    case 'poly': case 'room': return keyPoints(s).filter((k) => k.kind === 'end');
+    case 'boundary': return keyPoints(s).filter((k) => k.kind === 'corner');
     case 'text': return [];
     case 'opening': return keyPoints(s, doc).filter((k) => k.kind === 'end');
     case 'dim': {
@@ -224,9 +302,14 @@ export function setKeyPoint(s: Shape, key: string, p: Pt, doc: Doc) {
       else if (key === 'q0' || key === 'q2') s.rx = Math.abs(p.x - s.cx);
       else if (key === 'q1' || key === 'q3') s.ry = Math.abs(p.y - s.cy);
       return;
-    case 'poly': {
+    case 'poly': case 'room': {
       const i = parseInt(key.slice(1));
       if (key[0] === 'p' && s.pts[i]) s.pts[i] = { ...p };
+      return;
+    }
+    case 'boundary': {
+      const i = parseInt(key.slice(1));
+      if (key[0] === 'p' && s.pts[i]) s.pts[i] = { ...s.pts[i], x: p.x, y: p.y }; // keep that side's fence
       return;
     }
     case 'text':
@@ -261,7 +344,7 @@ export function moveShape(s: Shape, d: Pt, doc: Doc, movingIds?: Set<string>) {
     case 'line': case 'wall': mv(s.a); mv(s.b); return;
     case 'rect': s.x += d.x; s.y += d.y; return;
     case 'ellipse': s.cx += d.x; s.cy += d.y; return;
-    case 'poly': s.pts.forEach(mv); return;
+    case 'poly': case 'room': case 'boundary': s.pts.forEach(mv); return;
     case 'text': s.x += d.x; s.y += d.y; return;
     case 'opening': {
       // Openings slide along their wall; if the wall itself is moving they ride along.
@@ -349,9 +432,9 @@ export function segments(s: Shape): Seg[] {
       const c = rectCorners(s);
       return c.map((p, i) => ({ a: p, b: c[(i + 1) % 4], aKey: 'c' + i, bKey: 'c' + ((i + 1) % 4) }));
     }
-    case 'poly': {
+    case 'poly': case 'room': case 'boundary': {
       const out: Seg[] = [];
-      const n = s.closed ? s.pts.length : s.pts.length - 1;
+      const n = s.type !== 'poly' || s.closed ? s.pts.length : s.pts.length - 1;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % s.pts.length;
         out.push({ a: s.pts[i], b: s.pts[j], aKey: 'p' + i, bKey: 'p' + j });
@@ -393,7 +476,7 @@ export function bounds(s: Shape, doc: Doc): Box {
     }
     case 'rect': return { x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h };
     case 'ellipse': return { x0: s.cx - s.rx, y0: s.cy - s.ry, x1: s.cx + s.rx, y1: s.cy + s.ry };
-    case 'poly': return boxOf(s.pts);
+    case 'poly': case 'room': case 'boundary': return boxOf(s.pts);
     case 'text': return textBox(s, doc);
     case 'opening': {
       const g = openingGeom(doc, s);
@@ -434,6 +517,10 @@ export function hitTest(s: Shape, p: Pt, tol: number, doc: Doc): boolean {
       if (s.style.fill && r <= 1) return true;
       return Math.abs(r - 1) * Math.min(rx, ry) <= tol + hw;
     }
+    case 'room':
+      return pointInPoly(p, s.pts) || segments(s).some((g) => distToSeg(p, g.a, g.b) <= tol + hw);
+    case 'boundary': // only its line: the whole site inside shouldn't catch clicks
+      return segments(s).some((g) => distToSeg(p, g.a, g.b) <= tol + hw);
     case 'poly':
       if (s.closed && s.style.fill && pointInPoly(p, s.pts)) return true;
       return segments(s).some((g) => distToSeg(p, g.a, g.b) <= tol + hw);
@@ -562,11 +649,69 @@ export function moveWallEnd(doc: Doc, w: WallShape, key: 'a' | 'b', p: Pt) {
 }
 
 export const layerOf = (doc: Doc, s: Shape) => doc.layers.find((l) => l.id === s.layer);
-export const isVisible = (doc: Doc, s: Shape) => layerOf(doc, s)?.visible !== false;
+/** On a shown layer (any storey). */
+export const layerShown = (doc: Doc, s: Shape) => layerOf(doc, s)?.visible !== false;
+/** Shown in the plan: on a shown layer and on the storey being edited. */
+export const isVisible = (doc: Doc, s: Shape) => s.level === doc.activeLevel && layerShown(doc, s);
 export const isEditable = (doc: Doc, s: Shape) => {
+  if (s.level !== doc.activeLevel) return false;
   const l = layerOf(doc, s);
   return !l || (l.visible && !l.locked);
 };
+
+/** Area-weighted centroid of a polygon (falls back to the vertex average). */
+export function polyCentroid(pts: Pt[]): Pt {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    const c = p.x * q.y - q.x * p.y;
+    a += c; cx += (p.x + q.x) * c; cy += (p.y + q.y) * c;
+  }
+  if (Math.abs(a) < 1e-9) return { x: pts.reduce((t, p) => t + p.x, 0) / pts.length, y: pts.reduce((t, p) => t + p.y, 0) / pts.length };
+  return { x: cx / (3 * a), y: cy / (3 * a) };
+}
+
+export function polyArea(pts: Pt[]): number {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a += p.x * q.y - q.x * p.y;
+  }
+  return Math.abs(a / 2);
+}
+
+/**
+ * Bring an older drawing up to version 2: one "Ground floor" storey for everything,
+ * 0.3's room flags on rectangles/polylines become room shapes, and the 0.3 "3D model"
+ * settings become the storey's wall height and the roof.
+ */
+function migrateV1(d: any) {
+  const units: Units = d.units ?? 'mm';
+  const m3 = d.model3d ?? {};
+  const level = newLevel(units);
+  if (m3.wallHeight) level.height = m3.wallHeight;
+  d.levels = [level];
+  d.activeLevel = level.id;
+  d.roof = {
+    ...defaultRoof(units),
+    ...(m3.roof ? { type: m3.roof } : {}), ...(m3.roofPitch ? { pitch: m3.roofPitch } : {}),
+    ...(m3.roofOverhang !== undefined ? { overhang: m3.roofOverhang } : {}),
+  };
+  delete d.model3d;
+  const rooms: any[] = [];
+  for (const s of d.shapes) {
+    s.level = level.id;
+    if ((s.type === 'rect' || s.type === 'poly') && s.room) {
+      const pts = s.type === 'rect'
+        ? [{ x: s.x, y: s.y }, { x: s.x + s.w, y: s.y }, { x: s.x + s.w, y: s.y + s.h }, { x: s.x, y: s.y + s.h }]
+        : s.pts;
+      rooms.push({ id: newId(), type: 'room', layer: s.layer, level: level.id, style: defaultStyles().room, pts, name: s.room.name || 'Room' });
+      delete s.room;
+    }
+  }
+  d.shapes.unshift(...rooms);
+  d.version = 2;
+}
 
 /** Make sure a loaded file has everything we expect. Throws on garbage. */
 export function validateDoc(raw: unknown): Doc {
@@ -574,13 +719,23 @@ export function validateDoc(raw: unknown): Doc {
   if (!d || typeof d !== 'object' || d.app !== 'sdraw' || !Array.isArray(d.shapes) || !Array.isArray(d.layers)) {
     throw new Error('This is not an SDraw drawing.');
   }
+  if ((d.version as number) > 2) throw new Error('This drawing was made by a newer version of SDraw.');
+  if ((d.version as number) < 2) migrateV1(d);
   if (!d.layers.length) d.layers.push({ id: newId(), name: 'Layer 1', visible: true, locked: false });
   if (!d.layers.some((l) => l.id === d.activeLayer)) d.activeLayer = d.layers[0].id;
+  if (!Array.isArray(d.levels) || !d.levels.length) d.levels = [newLevel(d.units)];
+  if (!d.levels.some((l) => l.id === d.activeLevel)) d.activeLevel = d.levels[0].id;
   const layerIds = new Set(d.layers.map((l) => l.id));
-  for (const s of d.shapes) if (!layerIds.has(s.layer)) s.layer = d.layers[0].id;
+  const levelIds = new Set(d.levels.map((l) => l.id));
+  for (const s of d.shapes) {
+    if (!layerIds.has(s.layer)) s.layer = d.layers[0].id;
+    if (!levelIds.has(s.level)) s.level = d.levels[0].id;
+  }
   d.scale ||= 50;
   d.grid ||= defaultGrid(d.units).grid;
   d.gridMajor ||= defaultGrid(d.units).major;
-  if (d.model3d) d.model3d = { ...defaultModel3D(d.units), ...d.model3d };
+  d.materials = { ...defaultMaterials(), ...(d.materials ?? {}) };
+  d.roof = { ...defaultRoof(d.units), ...(d.roof ?? {}) };
+  d.underlays ??= [];
   return d;
 }

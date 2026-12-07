@@ -1,12 +1,15 @@
 // Toolbar, properties panel, layers panel and status bar.
 
-import { setUnitDefaults } from './app';
-import { app, onChange, mutate, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
-import { Model3D, RoofType, model3d, openingHeights } from './model';
+import { setUnitDefaults, select } from './app';
+import { app, onChange, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
+import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings, BoundaryShape } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
 import { Units, UNIT_LABEL, formatLen, formatField, parseLen, defaultGrid, isImperial } from './units';
 import { dist, angleDeg, dirFromDeg, add, mul } from './geom';
-import { currentTool, setTool } from './tools';
+import { currentTool, setTool, startCalibration } from './tools';
+import { FENCE_TYPES, fenceDefaultHeight, sideName, boundaryAround } from './hr/core/site';
+import type { FenceType } from './hr/core/model';
+import { toHouseProject } from './house3d/adapter';
 import { run } from './commands';
 import { onCursorMove } from './canvas';
 import { desktop, isDesktop, MOD } from './platform';
@@ -41,19 +44,22 @@ const ICONS: Record<ToolName, string> = {
   dim: '<path d="M3 7v8M17 7v8M3 11h14M2 13l2-4M16 13l2-4" fill="none" stroke-width="1.4"/>',
   door: '<path d="M4 16h3M13 16h3M7 16V5" fill="none" stroke-width="1.6"/><path d="M7 5a11 11 0 0111 11" fill="none" stroke-width="1"/>',
   window: '<path d="M2 8h4M14 8h4M2 12h4M14 12h4M6 7v6M14 7v6M6 9.3h8M6 10.7h8" fill="none" stroke-width="1.2"/>',
+  boundary: '<path d="M3 6l6-3 8 4-2 10-11-2z" fill="none" stroke-width="1.4" stroke-dasharray="3 2"/>',
+  calibrate: '<path d="M3 14L14 3l3 3L6 17z" fill="none" stroke-width="1.3"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
+  room: '<path d="M3 4h14v12H3z" fill="currentColor" fill-opacity=".18" stroke-width="1.4" stroke-dasharray="2 1.5"/><path d="M6.5 11h7M6.5 8.5h4" fill="none" stroke-width="1.4"/>',
   pan: '<path d="M7 10V5.5a1.2 1.2 0 012.4 0V9m0-3.5V4.2a1.2 1.2 0 012.4 0V9m0-3.3a1.2 1.2 0 012.4 0V10m0-2.5a1.2 1.2 0 012.4 0v4.5c0 3-2 5-5 5h-1c-2 0-3-1-4-2.3L3.6 11.4a1.2 1.2 0 011.9-1.4L7 11.5" fill="none" stroke-width="1.3"/>',
 };
 export const TOOL_KEYS: Record<string, ToolName> = {
-  v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
+  v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', b: 'boundary', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
 };
 const TOOL_NAMES: Record<ToolName, string> = {
-  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', pan: 'Pan',
+  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', room: 'Room', boundary: 'Land boundary', calibrate: 'Calibrate underlay', pan: 'Pan',
 };
 
 function buildToolbar() {
   const bar = $('toolbar');
   const keyOf = (t: ToolName) => Object.entries(TOOL_KEYS).find(([, v]) => v === t)![0].toUpperCase();
-  const groups: ToolName[][] = [['select', 'pan'], ['wall', 'door', 'window'], ['line', 'poly', 'rect', 'ellipse'], ['dim', 'text']];
+  const groups: ToolName[][] = [['select', 'pan'], ['wall', 'door', 'window', 'room'], ['line', 'poly', 'rect', 'ellipse'], ['dim', 'text', 'boundary']];
   for (const g of groups) {
     const div = h('div', { class: 'tool-group' });
     for (const t of g) {
@@ -126,15 +132,6 @@ function areaText(mm2: number) {
   return isImperial(u()) ? `${(mm2 / 92903.04).toFixed(2)} ft²` : `${(mm2 / 1e6).toFixed(2)} m²`;
 }
 
-function polyArea(pts: { x: number; y: number }[]) {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    a += p.x * q.y - q.x * p.y;
-  }
-  return Math.abs(a / 2);
-}
-
 function geometryFields(s: Shape): Node[] {
   switch (s.type) {
     case 'line':
@@ -157,7 +154,10 @@ function geometryFields(s: Shape): Node[] {
             app.wallThickness = v;
             edit((x) => { if (x.type === 'wall') x.thickness = v; });
           }, { min: 1 }),
-          wallHeightField(s.height)));
+          lenField('Height (3D)', 'wh', s.height ?? activeLevelOf(app.doc).height, (v) => edit((x) => {
+            if (x.type === 'wall') x.height = Math.abs(v - activeLevelOf(app.doc).height) < 1e-6 ? undefined : v;
+          }), { min: 10 })),
+          materialField('Material', 'wmat', wallMaterial(s), 'wall', (v) => edit((x) => { if (x.type === 'wall') x.material = v; })));
       }
       return out;
     }
@@ -170,7 +170,6 @@ function geometryFields(s: Shape): Node[] {
           lenField('Width', 'w', s.w, (v) => edit((x) => { (x as typeof s).w = v; }), { min: 0.001 }),
           lenField('Height', 'h', s.h, (v) => edit((x) => { (x as typeof s).h = v; }), { min: 0.001 })),
         readout('Area', areaText(s.w * s.h)),
-        ...roomFields(s),
       ];
     case 'ellipse':
       return [
@@ -193,8 +192,54 @@ function geometryFields(s: Shape): Node[] {
         readout('Points', String(s.pts.length)),
         readout(s.closed ? 'Perimeter' : 'Length', formatLen(per, u())),
         s.closed ? readout('Area', areaText(polyArea(s.pts))) : null,
-        ...(s.closed ? roomFields(s) : []),
+        s.closed ? h('div', { class: 'buttons' }, h('button', {
+          onclick: () => makeRoom(s.pts), title: 'Add a room (a floor in 3D) with this outline',
+        }, 'Make room from shape')) : null,
       ].filter(Boolean) as Node[];
+    }
+    case 'boundary': {
+      const site = { boundary: s.pts, showLine: s.showLine, fence: s.fence };
+      const fenceOpts = FENCE_TYPES.map((f) => [f.type, f.label] as [FenceType, string]);
+      const setB = (fn: (b: BoundaryShape) => void) => edit((x) => { if (x.type === 'boundary') fn(x); });
+      const line = h('input', { type: 'checkbox', checked: s.showLine, 'data-key': 'b-line' });
+      line.addEventListener('change', () => setB((b) => { b.showLine = line.checked; }));
+      const out: Node[] = [
+        h('label', { class: 'check' }, line, 'Show the boundary line in 3D'),
+        h('div', { class: 'row2' },
+          selectField<FenceType>('Fence (all sides)', 'b-fence', s.fence.type, fenceOpts,
+            (v) => setB((b) => { b.fence = { type: v, height: fenceDefaultHeight(v) * 1000 }; })),
+          lenField('Height', 'b-fh', s.fence.height, (v) => setB((b) => { b.fence = { ...b.fence, height: v }; }), { min: 300 })),
+        h('p', { class: 'note' }, 'Sides (each can have its own fence):'),
+      ];
+      s.pts.forEach((p, i) => {
+        const b = s.pts[(i + 1) % s.pts.length];
+        const f = p.fence;
+        out.push(h('div', { class: 'side' },
+          h('span', {}, `${sideName(site as never, i)} · ${formatLen(dist(p, b), u())}`),
+          h('div', { class: 'row2' },
+            selectField<string>('Fence', `b-sf-${i}`, f?.type ?? '', [['', 'Same as all'], ...fenceOpts],
+              (v) => setB((x) => { if (v) x.pts[i] = { ...x.pts[i], fence: { type: v as FenceType, height: fenceDefaultHeight(v as FenceType) * 1000 } }; else { const { fence: _f, ...rest } = x.pts[i]; x.pts[i] = rest; } })),
+            f ? lenField('Height', `b-sh-${i}`, f.height, (v) => setB((x) => { x.pts[i] = { ...x.pts[i], fence: { ...f, height: v } }; }), { min: 300 }) : h('span')),
+          h('div', { class: 'buttons' }, h('button', {
+            title: 'Add a corner in the middle of this side',
+            onclick: () => setB((x) => { const q = x.pts[(i + 1) % x.pts.length]; x.pts.splice(i + 1, 0, { x: (x.pts[i].x + q.x) / 2, y: (x.pts[i].y + q.y) / 2, ...(x.pts[i].fence ? { fence: { ...x.pts[i].fence! } } : {}) }); }),
+          }, 'Split side'),
+          s.pts.length > 3 ? h('button', { title: 'Remove this corner', onclick: () => setB((x) => { x.pts.splice(i, 1); }) }, 'Remove corner') : null)));
+      });
+      out.push(readout('Site area', areaText(polyArea(s.pts))));
+      return out;
+    }
+    case 'room': {
+      let per = 0;
+      for (let i = 0; i < s.pts.length; i++) per += dist(s.pts[i], s.pts[(i + 1) % s.pts.length]);
+      const name = h('input', { type: 'text', value: s.name, 'data-key': 'roomname' });
+      name.addEventListener('change', () => edit((x) => { if (x.type === 'room') x.name = name.value.trim() || 'Room'; }));
+      return [
+        h('label', { class: 'field' }, h('span', {}, 'Name'), name),
+        materialField('Floor', 'rfloor', roomFloor(s), 'floor', (v) => edit((x) => { if (x.type === 'room') x.floor = v; })),
+        readout('Area', areaText(polyArea(s.pts))),
+        readout('Perimeter', formatLen(per, u())),
+      ];
     }
     case 'text': {
       const ta = h('textarea', { value: s.text, rows: 3, 'data-key': 'text' });
@@ -282,44 +327,122 @@ function styleFields(shapes: Shape[]): Node[] {
   return out;
 }
 
-/** Wall height for 3D; blank height means "use the drawing's default". */
-function wallHeightField(height: number | undefined) {
-  return lenField('Height (3D)', 'wh', height ?? model3d(app.doc).wallHeight, (v) => edit((x) => {
-    if (x.type === 'wall') x.height = Math.abs(v - model3d(app.doc).wallHeight) < 1e-6 ? undefined : v;
-  }), { min: 10 });
+/** Materials usable for a purpose (wall/floor/roof), as select options. */
+function materialField(label: string, key: string, value: string, kind: 'wall' | 'floor' | 'roof', apply: (id: string) => void) {
+  const mats = Object.values(app.doc.materials).filter((m) => m.kind === kind || m.kind === 'any' || m.id === value);
+  return selectField(label, key, value, mats.map((m) => [m.id, m.name] as [string, string]), apply);
 }
 
-/** A closed shape can be marked as a room, which gives it a floor in 3D. */
-function roomFields(s: Extract<Shape, { type: 'rect' | 'poly' }>): Node[] {
-  const on = h('input', { type: 'checkbox', checked: !!s.room, 'data-key': 'room' });
-  on.addEventListener('change', () => edit((x) => {
-    if (x.type !== 'rect' && x.type !== 'poly') return;
-    if (on.checked) x.room = { name: x.room?.name ?? 'Room' }; else delete x.room;
-  }));
-  const out: Node[] = [h('label', { class: 'check', title: 'Rooms get a floor in the 3D view and are exported to HouseRotator' }, on, 'Room (floor in 3D)')];
-  if (s.room) {
-    const name = h('input', { type: 'text', value: s.room.name, 'data-key': 'roomname' });
-    name.addEventListener('change', () => edit((x) => { if ((x.type === 'rect' || x.type === 'poly') && x.room) x.room.name = name.value.trim() || 'Room'; }));
-    out.push(h('label', { class: 'field' }, h('span', {}, 'Room name'), name));
+/** Turn a closed outline into a room on the Rooms layer (if there is one). */
+function makeRoom(pts: { x: number; y: number }[]) {
+  mutate(() => {
+    const r = addShape({ type: 'room', pts: pts.map((p) => ({ ...p })), name: 'Room' });
+    const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
+    if (rooms) r.layer = rooms.id;
+    app.sel = new Set([r.id]);
+  });
+}
+
+function storeyFields(): Node[] {
+  const d = app.doc;
+  const lv = activeLevelOf(d);
+  const i = d.levels.indexOf(lv);
+  const set = (fn: (l: typeof lv) => void) => mutate(() => fn(lv));
+  const out: Node[] = [
+    h('div', { class: 'row2' },
+      lenField('Floor level', 'lv-elev', lv.elevation, (v) => set((l) => { l.elevation = v; })),
+      lenField('Wall height', 'lv-h', lv.height, (v) => set((l) => { l.height = v; }), { min: 100 })),
+    lenField('Floor slab', 'lv-slab', lv.slab, (v) => set((l) => { l.slab = v; }), { min: 0 }),
+  ];
+  if (i < d.levels.length - 1) {
+    // Roof over the parts of this storey that have nothing above them.
+    const lr = lv.lowerRoof ?? { type: 'auto' as const, pitchDeg: 20 };
+    out.push(h('div', { class: 'row2' },
+      selectField<LowerRoofSettings['type']>('Roof below upper floor', 'lv-lr', lr.type,
+        [['auto', 'Automatic'], ['none', 'None'], ['flat', 'Flat'], ['gable', 'Gable'], ['hip', 'Hip'], ['skillion', 'Lean-to']],
+        (v) => set((l) => { l.lowerRoof = { ...lr, type: v }; })),
+      numField('Pitch', 'lv-lrp', lr.pitchDeg, (v) => { if (v >= 0 && v < 80) set((l) => { l.lowerRoof = { ...lr, pitchDeg: v }; }); }, '°', 1)));
   }
   return out;
 }
 
-function model3dFields(): Node[] {
+function roofFields(): Node[] {
   const d = app.doc;
-  const m = model3d(d);
-  const set = (patch: Partial<Model3D>) => mutate(() => { d.model3d = { ...model3d(d), ...patch }; });
+  const r = d.roof;
+  const set = (patch: Partial<typeof r>) => mutate(() => { d.roof = { ...d.roof, ...patch }; });
+  const pitched = r.type === 'gable' || r.type === 'hip';
   return [
-    lenField('Default wall height', 'm3-wh', m.wallHeight, (v) => set({ wallHeight: v }), { min: 100 }),
-    selectField<RoofType>('Roof', 'm3-roof', m.roof, [['none', 'None'], ['flat', 'Flat'], ['gable', 'Gable'], ['hip', 'Hip']], (v) => set({ roof: v })),
-    m.roof === 'gable' || m.roof === 'hip'
-      ? h('div', { class: 'row2' },
-        numField('Pitch', 'm3-pitch', m.roofPitch, (v) => { if (v > 0 && v < 80) set({ roofPitch: v }); }, '°', 1),
-        lenField('Overhang', 'm3-over', m.roofOverhang, (v) => set({ roofOverhang: v }), { min: 0 }))
-      : lenField('Overhang', 'm3-over', m.roofOverhang, (v) => set({ roofOverhang: v }), { min: 0 }),
-    h('div', { class: 'buttons' },
-      h('button', { onclick: () => run('view3d'), title: 'Show or hide the 3D view (F3)' }, app.view3d === 'off' ? 'Show 3D view' : 'Hide 3D view')),
+    h('div', { class: 'row2' },
+      selectField<RoofType>('Type', 'roof-type', r.type, [['none', 'None'], ['flat', 'Flat'], ['gable', 'Gable'], ['hip', 'Hip']], (v) => set({ type: v })),
+      pitched ? numField('Pitch', 'roof-pitch', r.pitch, (v) => { if (v > 0 && v < 80) set({ pitch: v }); }, '°', 1) : h('span')),
+    h('div', { class: 'row2' },
+      lenField('Overhang', 'roof-over', r.overhang, (v) => set({ overhang: v }), { min: 0 }),
+      r.type === 'gable' ? selectField<'x' | 'y' | 'auto'>('Ridge', 'roof-ridge', r.ridge, [['auto', 'Along longer side'], ['x', 'Left–right'], ['y', 'Front–back']], (v) => set({ ridge: v })) : h('span')),
+    materialField('Material', 'roof-mat', r.material, 'roof', (v) => set({ material: v })),
+    d.levels.some((l) => l.roofOutline) ? h('div', { class: 'buttons' }, h('button', {
+      onclick: () => mutate(() => { for (const l of d.levels) delete l.roofOutline; }),
+      title: 'The roof follows the eave outline read from a drawing; use the walls instead',
+    }, 'Use walls instead of eave outline')) : null,
+  ].filter(Boolean) as Node[];
+}
+
+function landFields(): Node[] {
+  const b = app.doc.shapes.find((x) => x.type === 'boundary');
+  if (b) {
+    return [h('div', { class: 'buttons' }, h('button', {
+      onclick: () => { app.doc.activeLevel = b.level; select([b.id]); }, title: 'Select the land boundary to set its fences',
+    }, 'Edit boundary and fences'))];
+  }
+  return [
+    h('p', { class: 'note' }, 'Draw the land with the Boundary tool (B), or start from a rectangle around the house.'),
+    h('div', { class: 'buttons' }, h('button', {
+      onclick: () => {
+        const { project } = toHouseProject(app.doc, 'x');
+        const pts = boundaryAround(project).map((p) => ({ x: p.x * 1000, y: p.y * 1000 }));
+        mutate(() => {
+          const nb = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
+          nb.level = app.doc.levels[0].id;
+          const site = app.doc.layers.find((l) => l.name === 'Site');
+          if (site) nb.layer = site.id;
+        });
+      },
+    }, 'Add boundary around house')),
   ];
+}
+
+function underlayFields(): Node[] {
+  const d = app.doc;
+  const list = d.underlays.filter((u) => u.level === d.activeLevel);
+  const out: Node[] = list.map((u) => {
+    const set = (fn: (x: typeof u) => void) => mutate(() => fn(u));
+    const vis = h('input', { type: 'checkbox', checked: u.visible, title: 'Show', 'data-key': `ul-vis-${u.id}` });
+    vis.addEventListener('change', () => set((x) => { x.visible = vis.checked; }));
+    const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(u.opacity), title: 'Opacity', 'data-key': `ul-op-${u.id}` });
+    op.addEventListener('change', () => set((x) => { x.opacity = parseFloat(op.value); }));
+    return h('div', { class: 'underlay' },
+      h('div', { class: 'inline' }, vis, h('strong', {}, u.name), op),
+      h('div', { class: 'row2' },
+        lenField('X', `ul-x-${u.id}`, u.x, (v) => set((x) => { x.x = v; })),
+        lenField('Y', `ul-y-${u.id}`, u.y, (v) => set((x) => { x.y = v; }))),
+      h('div', { class: 'row2' },
+        numField('Rotation', `ul-rot-${u.id}`, u.rotation, (v) => set((x) => { x.rotation = v; }), '°', 0.5),
+        readout('Scale', `1 px = ${formatLen(u.mmPerPixel, app.doc.units)}`)),
+      h('div', { class: 'buttons' },
+        h('button', { onclick: () => startCalibration(u.id), title: 'Click two points a known distance apart, then type the distance' }, 'Set scale…'),
+        h('button', { class: 'danger', onclick: () => mutate(() => { d.underlays = d.underlays.filter((x) => x.id !== u.id); }) }, 'Remove')));
+  });
+  out.push(h('div', { class: 'buttons' },
+    h('button', { onclick: () => run('importImage'), title: 'Trace over a PNG/JPEG image or a PDF page' }, 'Add image or PDF page…')));
+  return out;
+}
+
+function materialsFields(): Node[] {
+  const d = app.doc;
+  return Object.values(d.materials).map((m) => {
+    const c = h('input', { type: 'color', value: m.color, 'data-key': `mat-${m.id}`, title: `${m.name} colour` });
+    c.addEventListener('change', () => mutate(() => { d.materials[m.id] = { ...m, color: c.value }; }));
+    return h('label', { class: 'mat-row' }, c, h('span', {}, m.name), h('em', {}, m.kind === 'any' ? '' : m.kind));
+  });
 }
 
 function docFields(): Node[] {
@@ -364,7 +487,9 @@ function toolFields(): Node[] {
 let propsSig = '';
 function refreshProps() {
   const shapes = selectedShapes();
-  const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles, app.doc.model3d, app.view3d]);
+  const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles, app.view3d,
+    app.doc.levels, app.doc.activeLevel, app.doc.roof, app.doc.materials,
+    app.doc.underlays.map((x) => [x.id, x.level, x.name, x.visible, x.opacity, x.x, x.y, x.rotation, x.mmPerPixel])]);
   if (sig === propsSig) return;
   propsSig = sig;
   const panel = $('props');
@@ -373,7 +498,17 @@ function refreshProps() {
   panel.replaceChildren();
 
   if (!shapes.length) {
-    panel.append(section('Drawing', ...docFields()), ...toolFields(), section('3D model', ...model3dFields()));
+    panel.append(
+      section('Drawing', ...docFields()), ...toolFields(),
+      section(`Storey: ${activeLevelOf(app.doc).name}`, ...storeyFields()),
+      section('Roof', ...roofFields()),
+      section('Land', ...landFields()),
+      h('details', { class: 'section', open: app.doc.underlays.some((x) => x.level === app.doc.activeLevel) },
+        h('summary', {}, 'Tracing underlays'), ...underlayFields()),
+      h('details', { class: 'section' }, h('summary', {}, 'Materials'), ...materialsFields()),
+      h('div', { class: 'buttons' }, h('button', { onclick: () => run('view3d'), title: 'Show or hide the 3D view (F3)' },
+        app.view3d === 'off' ? 'Show 3D view' : 'Hide 3D view')),
+    );
     panel.append(h('p', { class: 'note' }, 'Select a shape to edit its size, position and style.'));
   } else {
     const types = new Set(shapes.map((s) => s.type));
@@ -391,6 +526,9 @@ function refreshProps() {
         ...(layerIds.size > 1 ? [['', '(mixed)'] as [string, string]] : []),
         ...app.doc.layers.slice().reverse().map((l) => [l.id, l.name] as [string, string]),
       ], (v) => { if (v) moveSelectionToLayer(v); }),
+      app.doc.levels.length > 1 ? selectField('Storey', 'level', app.doc.activeLevel,
+        app.doc.levels.slice().reverse().map((l) => [l.id, l.name] as [string, string]),
+        (v) => { if (v !== app.doc.activeLevel) moveSelectionToLevel(v); }) : null,
       h('div', { class: 'buttons' },
         h('button', { onclick: () => arrange('front'), title: 'Bring to front' }, 'To front'),
         h('button', { onclick: () => arrange('back'), title: 'Send to back' }, 'To back'),
@@ -398,6 +536,64 @@ function refreshProps() {
     ));
   }
   if (hadFocusInPanel && focusedKey) panel.querySelector<HTMLElement>(`[data-key="${focusedKey}"]`)?.focus();
+}
+
+// ---------------------------------------------------------------- storeys panel
+
+let levelsSig = '';
+function refreshLevels() {
+  const d = app.doc;
+  const counts = new Map<string, number>();
+  for (const s of d.shapes) counts.set(s.level, (counts.get(s.level) ?? 0) + 1);
+  const sig = JSON.stringify([d.levels, d.activeLevel, [...counts], d.units]);
+  if (sig === levelsSig) return;
+  levelsSig = sig;
+  const list = $('level-list');
+  list.replaceChildren();
+  for (const l of d.levels.slice().reverse()) {
+    const name = h('span', { class: 'layer-name', title: 'Double-click to rename' }, l.name);
+    name.addEventListener('dblclick', () => {
+      const inp = h('input', { type: 'text', value: l.name, class: 'rename' });
+      const done = (save: boolean) => {
+        const v = inp.value.trim();
+        if (save && v && v !== l.name) mutate(() => { l.name = v; });
+        else { levelsSig = ''; refreshLevels(); }
+      };
+      inp.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') done(true);
+        if (e.key === 'Escape') done(false);
+      });
+      inp.addEventListener('blur', () => done(true));
+      name.replaceWith(inp);
+      inp.focus();
+      inp.select();
+    });
+    list.append(h('div', {
+      class: `layer${l.id === d.activeLevel ? ' active' : ''}`,
+      title: 'Click to edit this storey',
+      onclick: () => setActiveLevel(l.id),
+    },
+    name,
+    h('span', { class: 'count', title: 'Floor level' }, formatLen(l.elevation, u())),
+    h('span', { class: 'count', title: 'Shapes on this storey' }, String(counts.get(l.id) ?? 0)),
+    ));
+  }
+  ($('level-del') as HTMLButtonElement).disabled = d.levels.length <= 1;
+}
+
+function buildLevelsPanel() {
+  $('level-add').onclick = () => {
+    const top = app.doc.levels[app.doc.levels.length - 1];
+    const hasWalls = app.doc.shapes.some((s) => s.level === top.id && s.type === 'wall');
+    addLevel(hasWalls && confirm(`Copy the walls, doors and windows of “${top.name}” onto the new storey?`));
+  };
+  $('level-del').onclick = () => {
+    const l = activeLevelOf(app.doc);
+    const n = app.doc.shapes.filter((s) => s.level === l.id).length;
+    if (n && !confirm(`Delete storey “${l.name}” and its ${n} shape${n === 1 ? '' : 's'}?`)) return;
+    deleteLevel(l.id);
+  };
 }
 
 // ---------------------------------------------------------------- layers panel
@@ -540,7 +736,8 @@ function refreshStatus() {
   $('zoom').textContent = `${Math.round((app.view.z / actual) * 100)}%`;
   $('zoom').title = `Zoom relative to printed size at 1:${app.doc.scale}`;
   $('scale').textContent = `1:${app.doc.scale}`;
-  $('active-layer').textContent = activeLayer().name;
+  $('active-layer').textContent = `${activeLevelOf(app.doc).name} · ${activeLayer().name}`;
+  $('active-layer').title = 'Storey · layer that new shapes go on';
 }
 
 // ---------------------------------------------------------------- title / top bar
@@ -564,7 +761,12 @@ function buildTopbar() {
   const btn = (label: string, cmd: string, title: string) => h('button', { onclick: () => run(cmd), title }, label);
   bar.append(
     h('strong', { class: 'brand' }, 'SDraw'),
-    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open an .sdraw drawing or HouseRotator .house.json (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    h('select', {
+      title: 'Open one of the sample houses',
+      onchange: (e: Event) => { const el = e.target as HTMLSelectElement; if (el.value) run(`sample:${el.value}`); el.value = ''; },
+    }, h('option', { value: '' }, 'Samples…'), h('option', { value: 'bungalow' }, 'Bungalow'), h('option', { value: 'family-house' }, 'Family house')),
+    btn('Import…', 'importAny', 'Import a PDF plan (auto-detect), an image to trace, or a DXF drawing'),
     btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
     btn('Export .house.json', 'exportHouse', 'Export for HouseRotator'), btn('Export GLB', 'exportGlb', 'Export 3D model (GLB)'),
     h('span', { class: 'sep' }),
@@ -579,6 +781,7 @@ export function initUI() {
   buildTopbar();
   buildToolbar();
   buildLayersPanel();
+  buildLevelsPanel();
   buildStatus();
   let queued = false;
   onChange(() => {
@@ -591,6 +794,7 @@ export function initUI() {
     requestAnimationFrame(() => {
       queued = false;
       refreshProps();
+      refreshLevels();
       refreshLayers();
     });
   });

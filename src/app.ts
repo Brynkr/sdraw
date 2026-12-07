@@ -3,11 +3,11 @@
 import { Pt, Box, emptyBox, unionBox, boxValid } from './geom';
 import {
   Doc, Shape, ShapeType, Style, newDoc, newId, defaultStyles, syncDims, moveShape, bounds, isVisible,
-  isEditable, cloneShape, Layer,
+  isEditable, cloneShape, Layer, newLevel,
 } from './model';
 import { Units, isImperial } from './units';
 
-export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'pan';
+export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'room' | 'boundary' | 'calibrate' | 'pan';
 
 export interface View { z: number; tx: number; ty: number }
 
@@ -28,6 +28,8 @@ export const app = {
   view3d: 'off' as 'off' | 'split' | 'only',
   filePath: null as string | null,
   fileName: 'Untitled',
+  /** Format of the open file: Save writes it back the same way. */
+  fileFormat: 'sdraw' as 'sdraw' | 'house',
   savedSnapshot: '',
   hint: '',
 };
@@ -122,12 +124,15 @@ function pruneSelection() {
   for (const id of [...app.sel]) if (!ids.has(id)) app.sel.delete(id);
 }
 
-export const isDirty = () => JSON.stringify(app.doc) !== app.savedSnapshot;
+/** The document's content for "unsaved changes" checks; which storey/layer is active doesn't count. */
+const contentKey = (d: Doc) => JSON.stringify({ ...d, activeLayer: undefined, activeLevel: undefined });
+export const isDirty = () => contentKey(app.doc) !== app.savedSnapshot;
 
 export function markSaved(path: string | null, name: string) {
+  try { localStorage.removeItem('sdraw.autosave'); } catch { /* storage unavailable */ }
   app.filePath = path;
   app.fileName = name;
-  app.savedSnapshot = JSON.stringify(app.doc);
+  app.savedSnapshot = contentKey(app.doc);
   changed();
 }
 
@@ -151,6 +156,7 @@ export function setUnitDefaults(units: Units) {
 
 export function newDocument(units: Units = app.doc.units) {
   loadDoc(newDoc(units), null, 'Untitled');
+  app.fileFormat = 'sdraw';
 }
 
 // ---------- shapes & selection ----------
@@ -159,13 +165,14 @@ export const shapeById = (id: string) => app.doc.shapes.find((s) => s.id === id)
 export const selectedShapes = () => app.doc.shapes.filter((s) => app.sel.has(s.id));
 
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-export type ShapeInit = DistOmit<Shape, 'id' | 'layer' | 'style'> & { style?: Style };
+export type ShapeInit = DistOmit<Shape, 'id' | 'layer' | 'level' | 'style'> & { style?: Style };
 
 export function addShape<T extends Shape = Shape>(partial: ShapeInit): T {
   const s = {
     ...partial,
     id: newId(),
     layer: app.doc.activeLayer,
+    level: app.doc.activeLevel,
     style: partial.style ?? { ...app.styles[partial.type] },
   } as unknown as T;
   app.doc.shapes.push(s);
@@ -228,10 +235,12 @@ function insertCopies(src: Shape[], offset: Pt) {
     c.id = newId();
     idMap.set(s.id, c.id);
     if (!app.doc.layers.some((l) => l.id === c.layer)) c.layer = app.doc.activeLayer;
+    c.level = app.doc.activeLevel; // paste onto the storey being edited
     return c;
   });
   const moving = new Set(copies.map((c) => c.id));
-  const wallIds = new Set(app.doc.shapes.filter((s) => s.type === 'wall').map((s) => s.id));
+  // A copied door/window can only stay in its original wall if that wall is on this storey.
+  const wallIds = new Set(app.doc.shapes.filter((s) => s.type === 'wall' && s.level === app.doc.activeLevel).map((s) => s.id));
   for (const c of copies) {
     // A copied door/window goes in the copied wall, or stays in its original wall.
     if (c.type === 'opening' && idMap.has(c.wall)) c.wall = idMap.get(c.wall)!;
@@ -317,5 +326,73 @@ export function moveLayer(id: string, dir: 1 | -1) {
 export function moveSelectionToLayer(layerId: string) {
   mutate(() => {
     for (const s of selectedShapes()) s.layer = layerId;
+  });
+}
+
+// ---------- storeys ----------
+
+/** Switch the storey being edited. The selection only ever holds shapes on that storey. */
+export function setActiveLevel(id: string) {
+  if (app.doc.activeLevel === id || !app.doc.levels.some((l) => l.id === id)) return;
+  app.doc.activeLevel = id;
+  app.sel.clear();
+  changed();
+}
+
+/** Add a storey on top. Optionally copy the walls (and their doors/windows) of the top storey. */
+export function addLevel(copyWalls: boolean) {
+  mutate(() => {
+    const d = app.doc;
+    const below = d.levels[d.levels.length - 1];
+    const lv = newLevel(d.units, `Level ${d.levels.length + 1}`, below ? below.elevation + below.height : 0);
+    if (below) { lv.height = below.height; lv.slab = below.slab; }
+    if (d.levels.length === 1 && d.levels[0].name === 'Ground floor') lv.name = 'First floor';
+    d.levels.push(lv);
+    if (copyWalls && below) {
+      const src = d.shapes.filter((s) => s.level === below.id && (s.type === 'wall' || s.type === 'opening'));
+      const idMap = new Map(src.map((s) => [s.id, newId()]));
+      for (const s of src) {
+        const c = cloneShape(s);
+        c.id = idMap.get(s.id)!;
+        c.level = lv.id;
+        if (c.type === 'opening') c.wall = idMap.get(c.wall) ?? c.wall;
+        d.shapes.push(c);
+      }
+    }
+    d.activeLevel = lv.id;
+    app.sel.clear();
+  });
+}
+
+/** Delete a storey and everything on it (never the last one). */
+export function deleteLevel(id: string) {
+  const d = app.doc;
+  if (d.levels.length <= 1) return;
+  mutate(() => {
+    const i = d.levels.findIndex((l) => l.id === id);
+    d.levels.splice(i, 1);
+    d.shapes = d.shapes.filter((s) => s.level !== id);
+    d.underlays = d.underlays.filter((u) => u.level !== id);
+    if (d.activeLevel === id) d.activeLevel = d.levels[Math.max(0, i - 1)].id;
+    app.sel.clear();
+  });
+}
+
+/** Shift everything on a storey (shapes and underlays) by d, e.g. to line up an imported floor. */
+export function translateLevel(id: string, dx: number, dy: number) {
+  mutate(() => {
+    const ids = new Set(app.doc.shapes.filter((s) => s.level === id).map((s) => s.id));
+    for (const s of app.doc.shapes) if (ids.has(s.id)) moveShape(s, { x: dx, y: dy }, app.doc, ids);
+    for (const u of app.doc.underlays) if (u.level === id) { u.x += dx; u.y += dy; }
+  });
+}
+
+/** Move the selection to another storey (doors/windows go with their walls). */
+export function moveSelectionToLevel(levelId: string) {
+  mutate(() => {
+    const ids = new Set(app.sel);
+    for (const s of app.doc.shapes) if (s.type === 'opening' && ids.has(s.wall)) ids.add(s.id);
+    for (const s of app.doc.shapes) if (ids.has(s.id)) s.level = levelId;
+    app.sel.clear();
   });
 }

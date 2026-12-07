@@ -1,7 +1,7 @@
 // The drawing canvas: painting (grid, document, overlays) and pointer/zoom input.
 
 import { Pt, add, mul, norm, sub } from './geom';
-import { Shape, handles, dimGeometry, textBox, isEditable } from './model';
+import { Shape, handles, dimGeometry, textBox, isEditable, levelBelow } from './model';
 import { app, onRedraw, redraw, docBounds, changed } from './app';
 import { renderDoc, drawShape, dimParts, openingParts, RenderOpts } from './render';
 import { effectiveGrid, SnapResult } from './snap';
@@ -64,6 +64,15 @@ function paint() {
   if (app.showGrid) drawGrid();
   const opts: RenderOpts = { z: app.view.z * dpr, tx: app.view.tx * dpr, ty: app.view.ty * dpr, minPx: dpr };
   if (editingId) opts.skip = new Set([editingId]);
+  drawUnderlays();
+  // The storey below shows faintly so the next floor can be lined up with it.
+  const below = levelBelow(app.doc);
+  if (below) {
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    renderDoc(ctx, app.doc, { ...opts, level: below.id });
+    ctx.restore();
+  }
   renderDoc(ctx, app.doc, opts);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const ov = makeOverlay();
@@ -79,6 +88,31 @@ function paint() {
   }
   currentTool().draw(ov);
   updateCursor();
+}
+
+const underlayImages = new Map<string, HTMLImageElement>();
+
+/** Tracing images for the active storey, under everything else (screen only, never exported). */
+function drawUnderlays() {
+  for (const u of app.doc.underlays) {
+    if (u.level !== app.doc.activeLevel || !u.visible) continue;
+    let img = underlayImages.get(u.id);
+    if (!img || img.src !== u.dataUrl) {
+      img = new Image();
+      img.onload = () => redraw();
+      img.src = u.dataUrl;
+      underlayImages.set(u.id, img);
+    }
+    if (!img.complete || !img.naturalWidth) continue;
+    ctx.save();
+    ctx.setTransform(app.view.z * dpr, 0, 0, app.view.z * dpr, app.view.tx * dpr, app.view.ty * dpr);
+    ctx.translate(u.x, u.y);
+    ctx.rotate((u.rotation * Math.PI) / 180);
+    ctx.globalAlpha = u.opacity;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, u.pixelWidth * u.mmPerPixel, u.pixelHeight * u.mmPerPixel);
+    ctx.restore();
+  }
 }
 
 function drawGrid() {
@@ -222,12 +256,14 @@ function outline(s: Shape) {
       ctx.ellipse(c.x, c.y, Math.max(s.rx * app.view.z, 0.5), Math.max(s.ry * app.view.z, 0.5), 0, 0, Math.PI * 2);
       break;
     }
+    case 'room':
+    case 'boundary':
     case 'poly': {
       if (!s.pts.length) break;
       const p0 = S(s.pts[0]);
       ctx.moveTo(p0.x, p0.y);
       for (const q of s.pts.slice(1)) { const p = S(q); ctx.lineTo(p.x, p.y); }
-      if (s.closed) ctx.closePath();
+      if (s.type !== 'poly' || s.closed) ctx.closePath();
       break;
     }
     case 'text': {
