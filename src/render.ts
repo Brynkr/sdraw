@@ -3,12 +3,13 @@
 
 import { Pt, add, mul, mid, sub, norm, len } from './geom';
 import {
-  Doc, Shape, WallShape, DimShape, TextShape, OpeningShape, RoomShape, Style, dimGeometry, textHeight, textLines, isVisible,
+  Doc, Shape, WallShape, DimShape, TextShape, OpeningShape, RoomShape, BoundaryShape, Style, dimGeometry, textHeight, textLines, isVisible,
   polyArea, polyCentroid, PT_MM,
   openingGeom, openingsByWall, wallPieces,
   FONT_FAMILY, DIM_TEXT_MM, DIM_TICK_MM, DIM_EXT_GAP_MM, DIM_EXT_OVER_MM,
 } from './model';
 import { formatLen, formatArea } from './units';
+import { FENCE_TYPES } from './hr/core/site';
 
 export interface RenderOpts {
   /** Pixels per model mm. */
@@ -215,6 +216,27 @@ export function drawShape(ctx: CanvasRenderingContext2D, doc: Doc, s: Shape, o: 
     case 'opening':
       drawOpening(ctx, doc, s, o);
       break;
+    case 'boundary': {
+      if (s.pts.length < 2) break;
+      ctx.beginPath();
+      ctx.moveTo(s.pts[0].x, s.pts[0].y);
+      for (const p of s.pts.slice(1)) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+      fillStroke(ctx, { ...s.style, fill: null }, doc, o);
+      ctx.setLineDash([]);
+      ctx.fillStyle = s.style.stroke;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const l of boundaryLabels(doc, s)) {
+        ctx.save();
+        ctx.translate(l.at.x, l.at.y);
+        ctx.rotate(l.angle);
+        ctx.font = `${l.h}px ${FONT_FAMILY}`;
+        ctx.fillText(l.text, 0, 0);
+        ctx.restore();
+      }
+      break;
+    }
     case 'room': {
       if (s.pts.length < 3) break;
       ctx.beginPath();
@@ -320,6 +342,25 @@ function drawDim(ctx: CanvasRenderingContext2D, doc: Doc, s: DimShape, o: Render
   ctx.textBaseline = 'middle';
   ctx.fillStyle = s.style.stroke;
   ctx.fillText(p.text, 0, 0);
+}
+
+/** Fence type and height along each side of the land boundary (7 pt on paper, just inside the line). */
+export function boundaryLabels(doc: Doc, s: BoundaryShape) {
+  const h = 7 * PT_MM * doc.scale;
+  const inside = polyArea(s.pts) > 0 ? polyCentroid(s.pts) : s.pts[0];
+  const out: { text: string; at: { x: number; y: number }; angle: number; h: number }[] = [];
+  s.pts.forEach((a, i) => {
+    const b = s.pts[(i + 1) % s.pts.length];
+    const f = a.fence ?? s.fence;
+    if (f.type === 'none' || len(sub(b, a)) < h * 8) return;
+    const d = norm(sub(b, a));
+    let n = { x: d.y, y: -d.x };
+    const m = mid(a, b);
+    if ((inside.x - m.x) * n.x + (inside.y - m.y) * n.y < 0) n = mul(n, -1);
+    const name = FENCE_TYPES.find((t) => t.type === f.type)?.label ?? f.type;
+    out.push({ text: `${name} ${formatLen(f.height, doc.units)}`, at: add(m, mul(n, h)), angle: readableAngle(d), h });
+  });
+  return out;
 }
 
 /** Room name and floor area, centred in the room (9 pt on paper). */

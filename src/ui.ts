@@ -1,12 +1,15 @@
 // Toolbar, properties panel, layers panel and status bar.
 
-import { setUnitDefaults } from './app';
+import { setUnitDefaults, select } from './app';
 import { app, onChange, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
-import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings } from './model';
+import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings, BoundaryShape } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
 import { Units, UNIT_LABEL, formatLen, formatField, parseLen, defaultGrid, isImperial } from './units';
 import { dist, angleDeg, dirFromDeg, add, mul } from './geom';
 import { currentTool, setTool, startCalibration } from './tools';
+import { FENCE_TYPES, fenceDefaultHeight, sideName, boundaryAround } from './hr/core/site';
+import type { FenceType } from './hr/core/model';
+import { toHouseProject } from './house3d/adapter';
 import { run } from './commands';
 import { onCursorMove } from './canvas';
 import { desktop, isDesktop, MOD } from './platform';
@@ -41,21 +44,22 @@ const ICONS: Record<ToolName, string> = {
   dim: '<path d="M3 7v8M17 7v8M3 11h14M2 13l2-4M16 13l2-4" fill="none" stroke-width="1.4"/>',
   door: '<path d="M4 16h3M13 16h3M7 16V5" fill="none" stroke-width="1.6"/><path d="M7 5a11 11 0 0111 11" fill="none" stroke-width="1"/>',
   window: '<path d="M2 8h4M14 8h4M2 12h4M14 12h4M6 7v6M14 7v6M6 9.3h8M6 10.7h8" fill="none" stroke-width="1.2"/>',
+  boundary: '<path d="M3 6l6-3 8 4-2 10-11-2z" fill="none" stroke-width="1.4" stroke-dasharray="3 2"/>',
   calibrate: '<path d="M3 14L14 3l3 3L6 17z" fill="none" stroke-width="1.3"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
   room: '<path d="M3 4h14v12H3z" fill="currentColor" fill-opacity=".18" stroke-width="1.4" stroke-dasharray="2 1.5"/><path d="M6.5 11h7M6.5 8.5h4" fill="none" stroke-width="1.4"/>',
   pan: '<path d="M7 10V5.5a1.2 1.2 0 012.4 0V9m0-3.5V4.2a1.2 1.2 0 012.4 0V9m0-3.3a1.2 1.2 0 012.4 0V10m0-2.5a1.2 1.2 0 012.4 0v4.5c0 3-2 5-5 5h-1c-2 0-3-1-4-2.3L3.6 11.4a1.2 1.2 0 011.9-1.4L7 11.5" fill="none" stroke-width="1.3"/>',
 };
 export const TOOL_KEYS: Record<string, ToolName> = {
-  v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
+  v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', b: 'boundary', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
 };
 const TOOL_NAMES: Record<ToolName, string> = {
-  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', room: 'Room', calibrate: 'Calibrate underlay', pan: 'Pan',
+  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', room: 'Room', boundary: 'Land boundary', calibrate: 'Calibrate underlay', pan: 'Pan',
 };
 
 function buildToolbar() {
   const bar = $('toolbar');
   const keyOf = (t: ToolName) => Object.entries(TOOL_KEYS).find(([, v]) => v === t)![0].toUpperCase();
-  const groups: ToolName[][] = [['select', 'pan'], ['wall', 'door', 'window', 'room'], ['line', 'poly', 'rect', 'ellipse'], ['dim', 'text']];
+  const groups: ToolName[][] = [['select', 'pan'], ['wall', 'door', 'window', 'room'], ['line', 'poly', 'rect', 'ellipse'], ['dim', 'text', 'boundary']];
   for (const g of groups) {
     const div = h('div', { class: 'tool-group' });
     for (const t of g) {
@@ -192,6 +196,38 @@ function geometryFields(s: Shape): Node[] {
           onclick: () => makeRoom(s.pts), title: 'Add a room (a floor in 3D) with this outline',
         }, 'Make room from shape')) : null,
       ].filter(Boolean) as Node[];
+    }
+    case 'boundary': {
+      const site = { boundary: s.pts, showLine: s.showLine, fence: s.fence };
+      const fenceOpts = FENCE_TYPES.map((f) => [f.type, f.label] as [FenceType, string]);
+      const setB = (fn: (b: BoundaryShape) => void) => edit((x) => { if (x.type === 'boundary') fn(x); });
+      const line = h('input', { type: 'checkbox', checked: s.showLine, 'data-key': 'b-line' });
+      line.addEventListener('change', () => setB((b) => { b.showLine = line.checked; }));
+      const out: Node[] = [
+        h('label', { class: 'check' }, line, 'Show the boundary line in 3D'),
+        h('div', { class: 'row2' },
+          selectField<FenceType>('Fence (all sides)', 'b-fence', s.fence.type, fenceOpts,
+            (v) => setB((b) => { b.fence = { type: v, height: fenceDefaultHeight(v) * 1000 }; })),
+          lenField('Height', 'b-fh', s.fence.height, (v) => setB((b) => { b.fence = { ...b.fence, height: v }; }), { min: 300 })),
+        h('p', { class: 'note' }, 'Sides (each can have its own fence):'),
+      ];
+      s.pts.forEach((p, i) => {
+        const b = s.pts[(i + 1) % s.pts.length];
+        const f = p.fence;
+        out.push(h('div', { class: 'side' },
+          h('span', {}, `${sideName(site as never, i)} · ${formatLen(dist(p, b), u())}`),
+          h('div', { class: 'row2' },
+            selectField<string>('Fence', `b-sf-${i}`, f?.type ?? '', [['', 'Same as all'], ...fenceOpts],
+              (v) => setB((x) => { if (v) x.pts[i] = { ...x.pts[i], fence: { type: v as FenceType, height: fenceDefaultHeight(v as FenceType) * 1000 } }; else { const { fence: _f, ...rest } = x.pts[i]; x.pts[i] = rest; } })),
+            f ? lenField('Height', `b-sh-${i}`, f.height, (v) => setB((x) => { x.pts[i] = { ...x.pts[i], fence: { ...f, height: v } }; }), { min: 300 }) : h('span')),
+          h('div', { class: 'buttons' }, h('button', {
+            title: 'Add a corner in the middle of this side',
+            onclick: () => setB((x) => { const q = x.pts[(i + 1) % x.pts.length]; x.pts.splice(i + 1, 0, { x: (x.pts[i].x + q.x) / 2, y: (x.pts[i].y + q.y) / 2, ...(x.pts[i].fence ? { fence: { ...x.pts[i].fence! } } : {}) }); }),
+          }, 'Split side'),
+          s.pts.length > 3 ? h('button', { title: 'Remove this corner', onclick: () => setB((x) => { x.pts.splice(i, 1); }) }, 'Remove corner') : null)));
+      });
+      out.push(readout('Site area', areaText(polyArea(s.pts))));
+      return out;
     }
     case 'room': {
       let per = 0;
@@ -350,6 +386,30 @@ function roofFields(): Node[] {
   ].filter(Boolean) as Node[];
 }
 
+function landFields(): Node[] {
+  const b = app.doc.shapes.find((x) => x.type === 'boundary');
+  if (b) {
+    return [h('div', { class: 'buttons' }, h('button', {
+      onclick: () => { app.doc.activeLevel = b.level; select([b.id]); }, title: 'Select the land boundary to set its fences',
+    }, 'Edit boundary and fences'))];
+  }
+  return [
+    h('p', { class: 'note' }, 'Draw the land with the Boundary tool (B), or start from a rectangle around the house.'),
+    h('div', { class: 'buttons' }, h('button', {
+      onclick: () => {
+        const { project } = toHouseProject(app.doc, 'x');
+        const pts = boundaryAround(project).map((p) => ({ x: p.x * 1000, y: p.y * 1000 }));
+        mutate(() => {
+          const nb = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
+          nb.level = app.doc.levels[0].id;
+          const site = app.doc.layers.find((l) => l.name === 'Site');
+          if (site) nb.layer = site.id;
+        });
+      },
+    }, 'Add boundary around house')),
+  ];
+}
+
 function underlayFields(): Node[] {
   const d = app.doc;
   const list = d.underlays.filter((u) => u.level === d.activeLevel);
@@ -442,6 +502,7 @@ function refreshProps() {
       section('Drawing', ...docFields()), ...toolFields(),
       section(`Storey: ${activeLevelOf(app.doc).name}`, ...storeyFields()),
       section('Roof', ...roofFields()),
+      section('Land', ...landFields()),
       h('details', { class: 'section', open: app.doc.underlays.some((x) => x.level === app.doc.activeLevel) },
         h('summary', {}, 'Tracing underlays'), ...underlayFields()),
       h('details', { class: 'section' }, h('summary', {}, 'Materials'), ...materialsFields()),

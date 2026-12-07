@@ -279,8 +279,8 @@ class BoxTool implements Tool {
 
 class PolyTool implements Tool {
   cursor = 'crosshair';
-  /** 'room' draws a room outline (always closed) instead of a polyline. */
-  constructor(public name: 'poly' | 'room' = 'poly') {}
+  /** 'room' / 'boundary' draw a closed outline (a room, or the land boundary) instead of a polyline. */
+  constructor(public name: 'poly' | 'room' | 'boundary' = 'poly') {}
   pts: Pt[] = [];
   cur: SnapResult | null = null;
 
@@ -301,7 +301,21 @@ class PolyTool implements Tool {
   finish(closed: boolean) {
     const pts = this.pts;
     this.pts = [];
-    if (this.name === 'room') {
+    if (this.name === 'boundary') {
+      if (pts.length >= 3) {
+        const old = app.doc.shapes.filter((x) => x.type === 'boundary');
+        if (!old.length || confirm('Replace the existing land boundary with this one?')) {
+          mutate(() => {
+            app.doc.shapes = app.doc.shapes.filter((x) => x.type !== 'boundary');
+            const b = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
+            const site = app.doc.layers.find((l) => l.name === 'Site');
+            if (site) b.layer = site.id;
+            app.sel = new Set([b.id]);
+          });
+          setTool('select');
+        }
+      }
+    } else if (this.name === 'room') {
       if (pts.length >= 3) {
         mutate(() => {
           const r = addShape({ type: 'room', pts, name: `Room ${app.doc.shapes.filter((x) => x.type === 'room').length + 1}` });
@@ -345,6 +359,11 @@ class PolyTool implements Tool {
     return true;
   }
   hint() {
+    if (this.name === 'boundary') {
+      return this.pts.length
+        ? 'Click each corner of the land. Enter, double-click or clicking the first corner closes it.'
+        : 'Click the first corner of the land boundary. Fences are set per side afterwards.';
+    }
     if (this.name === 'room') {
       return this.pts.length
         ? 'Click each corner of the room (snap to the wall corners). Enter, double-click or clicking the first corner finishes it.'
@@ -991,6 +1010,7 @@ export const tools: Record<ToolName, Tool> = {
   ellipse: new BoxTool('ellipse'),
   poly: new PolyTool('poly'),
   room: new PolyTool('room'),
+  boundary: new PolyTool('boundary'),
   text: new TextTool(),
   dim: new DimTool(),
   door: new OpeningTool('door', 'door'),

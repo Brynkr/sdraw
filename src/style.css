@@ -154,3 +154,5 @@ dialog.modal h2 { font-size: 16px; margin: 0 0 4px; }
 .underlay .inline { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .underlay strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .underlay input[type=range] { width: 70px; }
+.side { border-top: 1px solid #f0f0f3; padding-top: 6px; margin-top: 6px; }
+.side > span { font-size: 12px; font-weight: 600; }

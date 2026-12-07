@@ -2,7 +2,7 @@
 
 import { Box, emptyBox, unionBox, boxValid } from './geom';
 import { Doc, Shape, Style, WallShape, bounds, isVisible, textHeight, textLines, FONT_FAMILY } from './model';
-import { renderDoc, dimParts, dashArray, wallStrokes, openingParts, roomLabel } from './render';
+import { renderDoc, dimParts, dashArray, wallStrokes, openingParts, roomLabel, boundaryLabels } from './render';
 
 const MARGIN_PAPER_MM = 10;
 
@@ -58,6 +58,12 @@ function shapeSVG(doc: Doc, s: Shape): string {
     }
     case 'wall':
       return wallsSVG(doc, [s]);
+    case 'boundary': {
+      const pts = s.pts.map((p) => `${n(p.x)},${n(p.y)}`).join(' ');
+      const labels = boundaryLabels(doc, s).map((l) =>
+        `<text transform="translate(${n(l.at.x)} ${n(l.at.y)}) rotate(${n((l.angle * 180) / Math.PI)})" text-anchor="middle" dominant-baseline="central" font-family='${FONT_FAMILY}' font-size="${n(l.h)}" fill="${s.style.stroke}">${esc(l.text)}</text>`).join('');
+      return `<g><polygon points="${pts}" fill="none" ${strokeAttrs(s.style, doc)}/>${labels}</g>`;
+    }
     case 'room': {
       const l = roomLabel(doc, s);
       const pts = s.pts.map((p) => `${n(p.x)},${n(p.y)}`).join(' ');

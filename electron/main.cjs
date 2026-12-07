@@ -130,7 +130,7 @@ function buildMenu() {
       label: 'Tools',
       submenu: [
         tool('Select', 'select', 'V'), tool('Pan', 'pan', 'H'), { type: 'separator' },
-        tool('Wall', 'wall', 'W'), tool('Door', 'door', 'O'), tool('Window', 'window', 'N'), tool('Room', 'room', 'M'), { type: 'separator' },
+        tool('Wall', 'wall', 'W'), tool('Door', 'door', 'O'), tool('Window', 'window', 'N'), tool('Room', 'room', 'M'), tool('Land Boundary', 'boundary', 'B'), { type: 'separator' },
         tool('Line', 'line', 'L'), tool('Polyline', 'poly', 'P'),
         tool('Rectangle', 'rect', 'R'), tool('Ellipse', 'ellipse', 'E'), { type: 'separator' },
         tool('Dimension', 'dim', 'D'), tool('Text', 'text', 'T'),
@@ -175,7 +175,7 @@ function showShortcuts() {
     title: 'Keyboard shortcuts',
     message: 'Keyboard shortcuts',
     detail: [
-      'Tools: V select · H pan · W wall · O door · N window · M room · L line · P polyline · R rectangle · E ellipse · D dimension · T text',
+      'Tools: V select · H pan · W wall · O door · N window · M room · B land boundary · L line · P polyline · R rectangle · E ellipse · D dimension · T text',
       'Doors & windows: click a wall; point at either side to choose the swing; Tab flips the hinge; type a distance from the nearer wall end.',
       'Moving a wall, or dragging its end, stretches the walls joined to it.',
       'F3: show/hide the 3D view beside the plan · Shift+F3: 3D on its own.',

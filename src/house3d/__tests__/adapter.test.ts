@@ -39,3 +39,20 @@ describe('HouseRotator <-> SDraw conversion', () => {
     expect(toHouseProject(doc, 'x').project.levels.every((l) => l.walls.length === 0)).toBe(true);
   });
 });
+
+describe('land boundary', () => {
+  it('round-trips the site and its per-side fences', () => {
+    const p = listSamples()[0].load();
+    p.site = {
+      showLine: true, fence: { type: 'paling', height: 1.8 },
+      boundary: [{ x: -5, y: -5 }, { x: 20, y: -5, fence: { type: 'hedge', height: 1.2 } }, { x: 20, y: 15 }, { x: -5, y: 15 }],
+    };
+    const doc = fromHouseProject(p);
+    const b = doc.shapes.find((s) => s.type === 'boundary');
+    expect(b).toMatchObject({ showLine: true, fence: { type: 'paling', height: 1800 } });
+    const back = toHouseProject(doc, 'x');
+    expect(back.siteId).toBe(b!.id);
+    expect(back.project.site).toEqual(p.site);
+    expect(validateProject(JSON.parse(JSON.stringify(back.project))).warnings).toEqual([]);
+  });
+});

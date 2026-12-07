@@ -3,7 +3,7 @@
 // builds all 3D geometry from the project, and every importer (PDF detection, DXF,
 // .house.json) produces one, so these two functions are the bridge between the apps.
 
-import type { Doc, Level as SLevel, OpeningShape, RoomShape, Shape, WallShape } from '../model';
+import type { Doc, Level as SLevel, OpeningShape, RoomShape, Shape, WallShape, BoundaryShape } from '../model';
 import {
   openingGeom, openingHeights, layerShown, newDoc, newId, defaultStyles, wallMaterial, roomFloor,
 } from '../model';
@@ -20,6 +20,8 @@ export interface Converted {
   project: Project;
   /** Openings exported as doors that are really plain openings (no door leaf in 3D). */
   plainOpenings: Set<string>;
+  /** The boundary shape the site came from, if any. */
+  siteId?: string;
 }
 
 /** Everything on shown layers goes into the project; hide a layer to leave it out of 3D. */
@@ -86,14 +88,16 @@ export function toHouseProject(doc: Doc, name: string): Converted {
     roof: { type: doc.roof.type, pitchDeg: doc.roof.pitch, overhang: doc.roof.overhang * M, materialId: doc.roof.material, ridgeAxis: doc.roof.ridge },
     meta: { createdAt: now, modifiedAt: now },
   };
-  if (doc.site) {
+  // The land boundary (the first one, if several were drawn) becomes the project's site.
+  const site = shown.find((s): s is BoundaryShape => s.type === 'boundary' && s.pts.length >= 3);
+  if (site) {
     project.site = {
-      showLine: doc.site.showLine,
-      fence: { type: doc.site.fence.type, height: doc.site.fence.height * M },
-      boundary: doc.site.boundary.map((b) => ({ ...v(b), ...(b.fence ? { fence: { type: b.fence.type, height: b.fence.height * M } } : {}) })),
+      showLine: site.showLine,
+      fence: { type: site.fence.type, height: site.fence.height * M },
+      boundary: site.pts.map((b) => ({ ...v(b), ...(b.fence ? { fence: { type: b.fence.type, height: b.fence.height * M } } : {}) })),
     };
   }
-  return { project, plainOpenings };
+  return { project, plainOpenings, siteId: site?.id };
 }
 
 /**
@@ -150,11 +154,12 @@ export function fromHouseProject(project: Project, units: Units = 'mm'): Doc {
     material: project.roof.materialId, ridge: project.roof.ridgeAxis,
   };
   if (project.site) {
-    doc.site = {
+    doc.shapes.unshift({
+      id: newId(), type: 'boundary', layer: layer('Site'), level: doc.levels[0].id, style: { ...styles.boundary },
       showLine: project.site.showLine,
       fence: { type: project.site.fence.type, height: project.site.fence.height * MM },
-      boundary: project.site.boundary.map((b) => ({ ...vmm(b), ...(b.fence ? { fence: { type: b.fence.type, height: b.fence.height * MM } } : {}) })),
-    };
+      pts: project.site.boundary.map((b) => ({ ...vmm(b), ...(b.fence ? { fence: { type: b.fence.type, height: b.fence.height * MM } } : {}) })),
+    });
   }
   doc.underlays = project.underlays.map((u) => ({
     id: u.id, level: doc.levels.some((l) => l.id === u.levelId) ? u.levelId : doc.levels[0].id, name: u.name,

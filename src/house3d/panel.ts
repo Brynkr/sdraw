@@ -79,12 +79,12 @@ function syncCutaway() {
 export function refresh(force = false) {
   if (!viewer || app.view3d === 'off' || viewer.isWalking) return;
   const d = app.doc;
-  const key = JSON.stringify([d.shapes, d.layers, d.levels, d.materials, d.roof, d.site, d.units, [...app.sel], upTo, showRoof]);
+  const key = JSON.stringify([d.shapes, d.layers, d.levels, d.materials, d.roof, d.units, [...app.sel], upTo, showRoof]);
   if (!force && key === lastKey) return;
   lastKey = key;
   syncCutaway();
-  const { project, plainOpenings } = toHouseProject(d, app.fileName);
-  viewer.update(project, { showRoof, plainOpenings, selected: app.sel, upTo });
+  const { project, plainOpenings, siteId } = toHouseProject(d, app.fileName);
+  viewer.update(project, { showRoof, plainOpenings, selected: app.sel, upTo, siteId });
 }
 
 /** Make sure the viewer exists, then bring it up to date. */

@@ -257,12 +257,13 @@ function outline(s: Shape) {
       break;
     }
     case 'room':
+    case 'boundary':
     case 'poly': {
       if (!s.pts.length) break;
       const p0 = S(s.pts[0]);
       ctx.moveTo(p0.x, p0.y);
       for (const q of s.pts.slice(1)) { const p = S(q); ctx.lineTo(p.x, p.y); }
-      if (s.type === 'room' || s.closed) ctx.closePath();
+      if (s.type !== 'poly' || s.closed) ctx.closePath();
       break;
     }
     case 'text': {

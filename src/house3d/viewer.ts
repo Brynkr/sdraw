@@ -9,7 +9,9 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import type { Project, Material } from '../hr/core/model';
+import type { Project, Material, SiteSettings } from '../hr/core/model';
+import { MeshBuilder } from '../hr/core/geometry';
+import { addSideBox, boundaryDashes, fenceBoxes, sideEnds, sideFence, sideLength, type FenceFinish } from '../hr/core/site';
 import { levelWallPieces, levelSlabs, openingPanel, computeRoofGeometry, bboxOfProject, projectTopY, polygonCentroid } from '../hr/core/geometry';
 import { buildSlabGeometry } from './slabGeometry';
 import { computeLowerRoof, upperLevelOf } from '../hr/core/roofs';
@@ -49,6 +51,7 @@ class Materials {
     return this.make('__glass', g?.color ?? '#9ec9e8', 0.05, { transparent: true, opacity: 0.35, depthWrite: false });
   }
   door() { return this.make('__door', this.defs['mat-timber']?.color ?? '#8b5a2b', 0.7); }
+  custom(key: string, color: string, roughness: number, extra?: Partial<MeshStandardMaterial>) { return this.make(key, color, roughness, extra); }
   /** Orange-tinted copy of a material, for selected objects. */
   selected(m: MeshStandardMaterial) {
     let s = this.sel.get(m);
@@ -80,6 +83,62 @@ export interface ViewerOptions {
   selected?: Set<string>;
   /** Show storeys 0..upTo only (cutaway); null/undefined = all. */
   upTo?: number | null;
+  /** Id of the boundary shape the project's site came from (for picking/highlight). */
+  siteId?: string;
+}
+
+/** Fence finishes (from HouseRotator's Site.tsx). */
+const FINISH: Record<FenceFinish, { color: string; roughness: number; opacity?: number }> = {
+  timber: { color: '#9a7650', roughness: 0.85 },
+  paint: { color: '#f4f2ec', roughness: 0.7 },
+  wire: { color: '#8d9296', roughness: 0.4 },
+  steel: { color: '#3f464c', roughness: 0.5 },
+  glass: { color: '#bfe0ee', roughness: 0.05, opacity: 0.3 },
+  block: { color: '#a9a69e', roughness: 0.95 },
+  cap: { color: '#8c8981', roughness: 0.9 },
+  hedge: { color: '#46703a', roughness: 1 },
+};
+
+function meshFrom(mb: MeshBuilder, mat: MeshStandardMaterial) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(mb.positions, 3));
+  g.setIndex(mb.indices);
+  g.computeVertexNormals();
+  return new Mesh(g, mat);
+}
+
+/** Fences along each side of the land boundary, plus the dashed boundary line on the ground. */
+function buildSite(group: Group, site: SiteSettings, opts: ViewerOptions, mats: Materials) {
+  const sel = !!opts.siteId && !!opts.selected?.has(opts.siteId);
+  const finishMat = (f: FenceFinish) => {
+    const d = FINISH[f];
+    const m = mats.custom(`__fence_${f}`, d.color, d.roughness, d.opacity !== undefined ? { transparent: true, opacity: d.opacity, depthWrite: false } : undefined);
+    return sel ? mats.selected(m) : m;
+  };
+  for (let i = 0; i < site.boundary.length; i++) {
+    const [a, b] = sideEnds(site, i);
+    const len = sideLength(site, i);
+    const byFinish = new Map<FenceFinish, MeshBuilder>();
+    for (const box of fenceBoxes(len, sideFence(site, i))) {
+      let mb = byFinish.get(box.finish);
+      if (!mb) byFinish.set(box.finish, (mb = new MeshBuilder()));
+      addSideBox(mb, a, b, box);
+    }
+    if (site.showLine) {
+      const mb = new MeshBuilder();
+      for (const d of boundaryDashes(len)) addSideBox(mb, a, b, { ...d, bottom: 0, top: 0.025, thick: 0.14, shift: 0, finish: 'cap' });
+      const line = meshFrom(mb, mats.custom('__siteline', '#e0462e', 1));
+      if (opts.siteId) line.userData.id = opts.siteId;
+      group.add(line);
+    }
+    for (const [finish, mb] of byFinish) {
+      const m = meshFrom(mb, finishMat(finish));
+      m.castShadow = finish !== 'glass';
+      m.receiveShadow = true;
+      if (opts.siteId) m.userData.id = opts.siteId;
+      group.add(m);
+    }
+  }
 }
 
 function roofMesh(g: { positions: number[]; indices: number[]; gableEndStart?: number }, roofMat: MeshStandardMaterial, wallMat: MeshStandardMaterial) {
@@ -145,6 +204,7 @@ function buildHouse(group: Group, project: Project, opts: ViewerOptions, mats: M
       group.add(m);
     }
   });
+  if (project.site && project.site.boundary.length >= 3) buildSite(group, project.site, opts, mats);
   if (!opts.showRoof) return;
   const wallMatOf = (lv: Project['levels'][number] | undefined) => mats.get(lv?.walls[0]?.materialId ?? 'mat-plaster', '#e8e4dc');
   // Roofs over the parts of lower storeys that have nothing above them.

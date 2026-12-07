@@ -57,7 +57,13 @@ export function openingHeights(o: OpeningShape): { height: number; sill: number 
   return { height: o.height ?? d.height, sill: o.sill ?? d.sill };
 }
 
-export type Shape = LineShape | WallShape | RectShape | EllipseShape | PolyShape | TextShape | DimShape | OpeningShape | RoomShape;
+/**
+ * The land boundary (one per drawing): a closed outline with fences. fence = the default for
+ * every side; pts[i].fence overrides the side from pts[i] to pts[i+1]. Fence heights in mm.
+ */
+export interface BoundaryShape extends Base { type: 'boundary'; pts: BoundaryPoint[]; fence: FenceSpec; showLine: boolean }
+
+export type Shape = LineShape | WallShape | RectShape | EllipseShape | PolyShape | TextShape | DimShape | OpeningShape | RoomShape | BoundaryShape;
 export type ShapeType = Shape['type'];
 
 export interface Layer { id: string; name: string; visible: boolean; locked: boolean }
@@ -84,8 +90,6 @@ export interface RoofSettings {
 }
 
 export interface BoundaryPoint extends Pt { fence?: FenceSpec }
-/** Land boundary (mm); fence heights in mm too. */
-export interface Site { boundary: BoundaryPoint[]; showLine: boolean; fence: FenceSpec }
 
 /** A traced image (or rasterised PDF page) under one storey's plan. */
 export interface Underlay {
@@ -119,7 +123,6 @@ export interface Doc {
   activeLevel: string;
   materials: Record<string, Material>;
   roof: RoofSettings;
-  site?: Site;
   underlays: Underlay[];
 }
 
@@ -152,7 +155,7 @@ export const newId = () => Date.now().toString(36) + (idCounter++).toString(36) 
 
 export const TYPE_LABEL: Record<ShapeType, string> = {
   line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension',
-  opening: 'Opening', room: 'Room',
+  opening: 'Opening', room: 'Room', boundary: 'Land boundary',
 };
 export const OPENING_LABEL: Record<OpeningKind, string> = { door: 'Door', window: 'Window', opening: 'Opening' };
 export const shapeLabel = (s: Shape) => (s.type === 'opening' ? OPENING_LABEL[s.kind] : TYPE_LABEL[s.type]);
@@ -168,18 +171,19 @@ export function defaultStyles(): Record<ShapeType, Style> {
     dim: { stroke: '#1f4fa8', strokeWidth: 0.18, fill: null, dash: 'solid' },
     opening: { stroke: '#1d1d1f', strokeWidth: 0.25, fill: null, dash: 'solid' },
     room: { stroke: '#8a8f98', strokeWidth: 0.13, fill: null, dash: 'dashed' },
+    boundary: { stroke: '#3a7d44', strokeWidth: 0.35, fill: null, dash: 'dashed' },
   };
 }
 
 export function newDoc(units: Units = 'mm'): Doc {
   const g = defaultGrid(units);
-  const layers: Layer[] = ['Walls', 'Rooms', 'Furniture', 'Dimensions', 'Notes'].map((name) => ({
+  const layers: Layer[] = ['Site', 'Walls', 'Rooms', 'Furniture', 'Dimensions', 'Notes'].map((name) => ({
     id: newId(), name, visible: true, locked: false,
   }));
   const level = newLevel(units);
   return {
     app: 'sdraw', version: 2, units, scale: 50, grid: g.grid, gridMajor: g.major,
-    layers, activeLayer: layers[0].id, shapes: [],
+    layers, activeLayer: layers[1].id, shapes: [],
     levels: [level], activeLevel: level.id, materials: defaultMaterials(), roof: defaultRoof(units), underlays: [],
   };
 }
@@ -231,6 +235,11 @@ export function keyPoints(s: Shape, doc?: Doc): KeyPt[] {
       out.push({ key: 'ctr', p: polyCentroid(s.pts), kind: 'center' });
       return out;
     }
+    case 'boundary': {
+      const out: KeyPt[] = s.pts.map((p, i) => ({ key: 'p' + i, p, kind: 'corner' as const }));
+      for (let i = 0; i < s.pts.length; i++) out.push({ key: 'e' + i, p: mid(s.pts[i], s.pts[(i + 1) % s.pts.length]), kind: 'mid' });
+      return out;
+    }
     case 'text':
       return [{ key: 'o', p: { x: s.x, y: s.y }, kind: 'origin' }];
     case 'dim': {
@@ -255,6 +264,7 @@ export function handles(s: Shape, doc: Doc): KeyPt[] {
     case 'rect': return keyPoints(s).filter((k) => k.kind === 'corner');
     case 'ellipse': return keyPoints(s).filter((k) => k.kind === 'quad');
     case 'poly': case 'room': return keyPoints(s).filter((k) => k.kind === 'end');
+    case 'boundary': return keyPoints(s).filter((k) => k.kind === 'corner');
     case 'text': return [];
     case 'opening': return keyPoints(s, doc).filter((k) => k.kind === 'end');
     case 'dim': {
@@ -297,6 +307,11 @@ export function setKeyPoint(s: Shape, key: string, p: Pt, doc: Doc) {
       if (key[0] === 'p' && s.pts[i]) s.pts[i] = { ...p };
       return;
     }
+    case 'boundary': {
+      const i = parseInt(key.slice(1));
+      if (key[0] === 'p' && s.pts[i]) s.pts[i] = { ...s.pts[i], x: p.x, y: p.y }; // keep that side's fence
+      return;
+    }
     case 'text':
       s.x = p.x; s.y = p.y;
       return;
@@ -329,7 +344,7 @@ export function moveShape(s: Shape, d: Pt, doc: Doc, movingIds?: Set<string>) {
     case 'line': case 'wall': mv(s.a); mv(s.b); return;
     case 'rect': s.x += d.x; s.y += d.y; return;
     case 'ellipse': s.cx += d.x; s.cy += d.y; return;
-    case 'poly': case 'room': s.pts.forEach(mv); return;
+    case 'poly': case 'room': case 'boundary': s.pts.forEach(mv); return;
     case 'text': s.x += d.x; s.y += d.y; return;
     case 'opening': {
       // Openings slide along their wall; if the wall itself is moving they ride along.
@@ -417,9 +432,9 @@ export function segments(s: Shape): Seg[] {
       const c = rectCorners(s);
       return c.map((p, i) => ({ a: p, b: c[(i + 1) % 4], aKey: 'c' + i, bKey: 'c' + ((i + 1) % 4) }));
     }
-    case 'poly': case 'room': {
+    case 'poly': case 'room': case 'boundary': {
       const out: Seg[] = [];
-      const n = s.type === 'room' || s.closed ? s.pts.length : s.pts.length - 1;
+      const n = s.type !== 'poly' || s.closed ? s.pts.length : s.pts.length - 1;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % s.pts.length;
         out.push({ a: s.pts[i], b: s.pts[j], aKey: 'p' + i, bKey: 'p' + j });
@@ -461,7 +476,7 @@ export function bounds(s: Shape, doc: Doc): Box {
     }
     case 'rect': return { x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h };
     case 'ellipse': return { x0: s.cx - s.rx, y0: s.cy - s.ry, x1: s.cx + s.rx, y1: s.cy + s.ry };
-    case 'poly': case 'room': return boxOf(s.pts);
+    case 'poly': case 'room': case 'boundary': return boxOf(s.pts);
     case 'text': return textBox(s, doc);
     case 'opening': {
       const g = openingGeom(doc, s);
@@ -504,6 +519,8 @@ export function hitTest(s: Shape, p: Pt, tol: number, doc: Doc): boolean {
     }
     case 'room':
       return pointInPoly(p, s.pts) || segments(s).some((g) => distToSeg(p, g.a, g.b) <= tol + hw);
+    case 'boundary': // only its line: the whole site inside shouldn't catch clicks
+      return segments(s).some((g) => distToSeg(p, g.a, g.b) <= tol + hw);
     case 'poly':
       if (s.closed && s.style.fill && pointInPoly(p, s.pts)) return true;
       return segments(s).some((g) => distToSeg(p, g.a, g.b) <= tol + hw);
