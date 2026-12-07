@@ -1,5 +1,7 @@
 # 0.4: Merging HouseRotator into SDraw
 
+**Status: done (0.4.0).** All stages below shipped on the `v0.4-merge` branch. Deviations: the land boundary became an SDraw shape (boundary tool, per-side fences) rather than a separate site object, and HouseRotator's React UI was removed once its features were rebuilt (its history is still in git).
+
 Decided (2026-12-07):
 - **Base:** SDraw (plain TypeScript).
 - **Repository:** this repo, with HouseRotator's git history merged in.
