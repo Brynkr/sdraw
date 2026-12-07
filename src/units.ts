@@ -108,3 +108,8 @@ export function parseLen(input: string, units: Units): number | null {
 export function defaultGrid(units: Units): { grid: number; major: number } {
   return isImperial(units) ? { grid: 152.4, major: 2 } : { grid: 100, major: 10 };
 }
+
+/** Floor area: m² for metric drawings, ft² for imperial. */
+export function formatArea(mm2: number, units: Units): string {
+  return isImperial(units) ? `${(mm2 / 92903.04).toFixed(1)} ft²` : `${(mm2 / 1e6).toFixed(2)} m²`;
+}

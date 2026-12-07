@@ -46,7 +46,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* sidebar */
 #sidebar { width: 260px; border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 #props { flex: 1 1 auto; overflow-y: auto; padding: 4px 12px 12px; min-height: 120px; }
-#layers { flex: 0 0 auto; max-height: 45%; overflow-y: auto; border-top: 1px solid var(--border); padding: 8px 12px 10px; }
+#layers, #levels { flex: 0 0 auto; max-height: 32%; overflow-y: auto; border-top: 1px solid var(--border); padding: 8px 12px 10px; }
+#levels .count { margin-left: 6px; }
 h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 8px; font-weight: 600; }
 .section + .section { border-top: 1px solid #ececef; }
 .section-head { display: flex; align-items: center; justify-content: space-between; }
@@ -115,3 +116,9 @@ input.bad { border-color: var(--danger) !important; background: #fff4f4 !importa
 .view3d-bar button.toggle { color: var(--muted); }
 .view3d-bar button.toggle.on { background: var(--accent-soft); border-color: #b9d6ff; color: #0058c4; }
 .view3d-note { position: absolute; bottom: 8px; left: 8px; z-index: 2; font-size: 11px; color: #4a5866; background: rgba(255,255,255,.7); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+
+.mat-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.mat-row input[type=color] { width: 30px; height: 22px; padding: 1px; border: 1px solid var(--border); border-radius: 5px; background: #fff; }
+.mat-row span { flex: 1; }
+.mat-row em { font-style: normal; color: var(--muted); font-size: 11px; }
+details.section > summary { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 8px; font-weight: 600; cursor: pointer; }

@@ -38,7 +38,8 @@ function buildOverlay(host: HTMLElement) {
 /** Rebuild the 3D model if the drawing changed since last time. */
 export function refresh(force = false) {
   if (!viewer || app.view3d === 'off') return;
-  const key = JSON.stringify([app.doc.shapes, app.doc.layers, app.doc.model3d, app.doc.units]);
+  const d = app.doc;
+  const key = JSON.stringify([d.shapes, d.layers, d.levels, d.materials, d.roof, d.site, d.units]);
   if (!force && key === lastKey) return;
   lastKey = key;
   const { project, plainOpenings } = toHouseProject(app.doc, app.fileName);

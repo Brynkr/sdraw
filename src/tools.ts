@@ -153,8 +153,8 @@ class SegmentTool implements Tool {
     const c = this.cur;
     if (this.start && c) {
       const preview: Shape = this.name === 'wall'
-        ? { type: 'wall', id: '_', layer: '', style: app.styles.wall, a: this.start, b: c.p, thickness: app.wallThickness }
-        : { type: 'line', id: '_', layer: '', style: app.styles.line, a: this.start, b: c.p };
+        ? { type: 'wall', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.wall, a: this.start, b: c.p, thickness: app.wallThickness }
+        : { type: 'line', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.line, a: this.start, b: c.p };
       o.shape(preview);
       o.label(c.p, segLabel(this.start, c.p));
     }
@@ -223,7 +223,7 @@ class BoxTool implements Tool {
   }
   build(a: Pt, b: Pt): Shape {
     const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
-    const base = { id: '_', layer: '', style: app.styles[this.name] };
+    const base = { id: '_', layer: '', level: app.doc.activeLevel, style: app.styles[this.name] };
     return this.name === 'rect'
       ? { ...base, type: 'rect', x, y, w, h }
       : { ...base, type: 'ellipse', cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 };
@@ -277,8 +277,9 @@ class BoxTool implements Tool {
 // ---------------------------------------------------------------- polyline
 
 class PolyTool implements Tool {
-  name: ToolName = 'poly';
   cursor = 'crosshair';
+  /** 'room' draws a room outline (always closed) instead of a polyline. */
+  constructor(public name: 'poly' | 'room' = 'poly') {}
   pts: Pt[] = [];
   cur: SnapResult | null = null;
 
@@ -299,7 +300,15 @@ class PolyTool implements Tool {
   finish(closed: boolean) {
     const pts = this.pts;
     this.pts = [];
-    if (pts.length >= 2) mutate(() => { addShape({ type: 'poly', pts, closed }); });
+    if (this.name === 'room') {
+      if (pts.length >= 3) {
+        mutate(() => {
+          const r = addShape({ type: 'room', pts, name: `Room ${app.doc.shapes.filter((x) => x.type === 'room').length + 1}` });
+          const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
+          if (rooms) r.layer = rooms.id;
+        });
+      }
+    } else if (pts.length >= 2) mutate(() => { addShape({ type: 'poly', pts, closed }); });
     changed();
   }
   key(e: KeyboardEvent) {
@@ -318,7 +327,7 @@ class PolyTool implements Tool {
     const c = this.cur;
     if (this.pts.length && c) {
       const pts = [...this.pts, c.p];
-      o.shape({ type: 'poly', id: '_', layer: '', style: app.styles.poly, pts, closed: false });
+      o.shape({ type: 'poly', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.poly, pts, closed: false });
       o.label(c.p, segLabel(this.last(), c.p));
     }
     if (c) o.marker(c);
@@ -335,6 +344,11 @@ class PolyTool implements Tool {
     return true;
   }
   hint() {
+    if (this.name === 'room') {
+      return this.pts.length
+        ? 'Click each corner of the room (snap to the wall corners). Enter, double-click or clicking the first corner finishes it.'
+        : 'Click the first corner of a room. Rooms get a name, an area and a floor in 3D.';
+    }
     return this.pts.length
       ? 'Click to add points, or type a length. Click the first point to close; double-click or Enter to finish; Backspace removes a point.'
       : 'Click to start a polyline.';
@@ -449,7 +463,7 @@ class DimTool implements Tool {
   }
   temp(): DimShape | null {
     if (!this.a || !this.b) return null;
-    return { type: 'dim', id: '_', layer: '', style: app.styles.dim, a: this.a, b: this.b, offset: this.offset, mode: this.mode };
+    return { type: 'dim', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.dim, a: this.a, b: this.b, offset: this.offset, mode: this.mode };
   }
   /** Shape edge under the cursor, for one-click dimensioning of a wall or line. */
   edgeAt(p: Pt) {
@@ -595,7 +609,7 @@ class OpeningTool implements Tool {
     const h = this.hover;
     if (!h) return null;
     return {
-      type: 'opening', id: '_', layer: '', style: app.styles.opening, kind: this.kind, wall: h.wall.id,
+      type: 'opening', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.opening, kind: this.kind, wall: h.wall.id,
       t: h.t, width: this.width(), hinge: this.hinge, side: h.side,
     };
   }
@@ -685,15 +699,21 @@ class SelectTool implements Tool {
   /** Topmost editable shape under p. */
   hitShape(p: Pt): Shape | null {
     const tol = 5 / app.view.z;
+    let roomHit: Shape | null = null;
     for (let li = app.doc.layers.length - 1; li >= 0; li--) {
       const layer = app.doc.layers[li];
       if (!layer.visible || layer.locked) continue;
-      const shapes = app.doc.shapes.filter((s) => s.layer === layer.id);
+      const shapes = app.doc.shapes.filter((s) => s.layer === layer.id && s.level === app.doc.activeLevel);
       // Selected shapes first so you can grab them even when overlapped.
       const ordered = [...shapes.filter((s) => app.sel.has(s.id)).reverse(), ...shapes.filter((s) => !app.sel.has(s.id)).reverse()];
-      for (const s of ordered) if (hitTest(s, p, tol, app.doc)) return s;
+      for (const s of ordered) {
+        if (!hitTest(s, p, tol, app.doc)) continue;
+        // Clicking inside a room picks what's in it first; the room itself is the fallback.
+        if (s.type === 'room' && !nearestSeg(s, p, tol + 1e-9)) { roomHit ??= s; continue; }
+        return s;
+      }
     }
-    return null;
+    return roomHit;
   }
   handleAt(p: Pt): { s: Shape; h: KeyPt } | null {
     if (app.sel.size > 4) return null;
@@ -903,7 +923,8 @@ export const tools: Record<ToolName, Tool> = {
   wall: new SegmentTool('wall'),
   rect: new BoxTool('rect'),
   ellipse: new BoxTool('ellipse'),
-  poly: new PolyTool(),
+  poly: new PolyTool('poly'),
+  room: new PolyTool('room'),
   text: new TextTool(),
   dim: new DimTool(),
   door: new OpeningTool('door', 'door'),
