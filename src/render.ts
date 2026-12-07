@@ -1,0 +1,302 @@
+// Draws a document onto a 2D canvas. Used for the screen and for PNG export.
+// The context is given a model→pixel transform; everything is drawn in model mm.
+
+import { Pt, add, mul, mid, sub, norm, len } from './geom';
+import {
+  Doc, Shape, WallShape, DimShape, TextShape, OpeningShape, Style, dimGeometry, textHeight, textLines, isVisible,
+  openingGeom, openingsByWall, wallPieces,
+  FONT_FAMILY, DIM_TEXT_MM, DIM_TICK_MM, DIM_EXT_GAP_MM, DIM_EXT_OVER_MM,
+} from './model';
+import { formatLen } from './units';
+
+export interface RenderOpts {
+  /** Pixels per model mm. */
+  z: number;
+  tx: number;
+  ty: number;
+  /** Smallest line width in pixels (1 on screen so hairlines stay visible). */
+  minPx: number;
+  /** Shapes to skip (e.g. the originals while dragging a preview). */
+  skip?: Set<string>;
+  /** Paint a blank gap under door/window previews (they aren't cutting the wall yet). */
+  previewGap?: boolean;
+}
+
+export function dashArray(style: Style, doc: Doc, lw: number): number[] {
+  const k = doc.scale;
+  if (style.dash === 'dashed') return [Math.max(3 * k, lw * 4), Math.max(1.5 * k, lw * 2)];
+  if (style.dash === 'dotted') return [Math.max(0.01, lw * 0.01), Math.max(1 * k, lw * 2.5)];
+  return [];
+}
+
+export function renderDoc(ctx: CanvasRenderingContext2D, doc: Doc, o: RenderOpts) {
+  ctx.save();
+  ctx.setTransform(o.z, 0, 0, o.z, o.tx, o.ty);
+  ctx.lineJoin = 'miter';
+  for (const layer of doc.layers) {
+    if (!layer.visible) continue;
+    const shapes = doc.shapes.filter((s) => s.layer === layer.id && !o.skip?.has(s.id));
+    drawShapes(ctx, doc, shapes, o);
+  }
+  ctx.restore();
+}
+
+/** Draw a list of shapes (already in model transform). Walls are drawn first so their joints merge. */
+export function drawShapes(ctx: CanvasRenderingContext2D, doc: Doc, shapes: Shape[], o: RenderOpts) {
+  const walls = shapes.filter((s): s is WallShape => s.type === 'wall');
+  if (walls.length) drawWalls(ctx, doc, walls, o);
+  for (const s of shapes) if (s.type !== 'wall') drawShape(ctx, doc, s, o);
+}
+
+const lineW = (style: Style, doc: Doc, o: RenderOpts) => Math.max(style.strokeWidth * doc.scale, o.minPx / o.z);
+
+export interface WallStroke { a: Pt; b: Pt; width: number; color: string }
+
+/**
+ * Walls are drawn in two passes: a slightly fatter outline in the stroke colour, then the fill
+ * on top. Where walls meet, the fills overlap and merge into one solid with a clean outline.
+ * Each wall is split into solid pieces around its openings; the free wall ends extend by half
+ * the thickness (like a square line cap) and cut ends get a thin jamb line.
+ */
+export function wallStrokes(doc: Doc, walls: WallShape[], lw: (w: WallShape) => number): { outline: WallStroke[]; fill: WallStroke[] } {
+  const hosted = openingsByWall(doc);
+  const outline: WallStroke[] = [], fill: WallStroke[] = [];
+  for (const w of walls) {
+    const v = sub(w.b, w.a);
+    if (len(v) < 1e-6) continue;
+    const d = norm(v);
+    const sw = lw(w);
+    const half = w.thickness / 2;
+    for (const p of wallPieces(w, hosted.get(w.id))) {
+      const at = (s: number) => add(w.a, mul(d, s));
+      outline.push({
+        a: at(p.s0 - (p.end0 ? half + sw : sw)), b: at(p.s1 + (p.end1 ? half + sw : sw)),
+        width: w.thickness + 2 * sw, color: w.style.stroke,
+      });
+      fill.push({ a: at(p.s0 - (p.end0 ? half : 0)), b: at(p.s1 + (p.end1 ? half : 0)), width: w.thickness, color: w.style.fill ?? '#ffffff' });
+    }
+  }
+  return { outline, fill };
+}
+
+function drawWalls(ctx: CanvasRenderingContext2D, doc: Doc, walls: WallShape[], o: RenderOpts) {
+  const { outline, fill } = wallStrokes(doc, walls, (w) => lineW(w.style, doc, o));
+  ctx.save();
+  ctx.lineCap = 'butt';
+  for (const s of [...outline, ...fill]) {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width;
+    strokeSeg(ctx, s);
+  }
+  ctx.restore();
+}
+
+export interface OpeningParts {
+  lines: [number, number, number, number][];
+  arcs: { cx: number; cy: number; r: number; a0: number; a1: number; ccw: boolean; x0: number; y0: number; x1: number; y1: number }[];
+  /** Footprint of the gap in the wall (used to blank the wall in previews). */
+  gap: Pt[];
+}
+
+/** Door/window symbol geometry, shared by canvas and SVG output. */
+export function openingParts(doc: Doc, s: OpeningShape, wall?: WallShape): OpeningParts | null {
+  const g = openingGeom(doc, s, wall);
+  if (!g) return null;
+  const lines: OpeningParts['lines'] = [];
+  const arcs: OpeningParts['arcs'] = [];
+  const seg = (p: Pt, q: Pt) => lines.push([p.x, p.y, q.x, q.y]);
+  const off = (p: Pt, k: number) => add(p, mul(g.n, k));
+  const h = g.th / 2;
+  if (s.kind === 'door') {
+    const hinge = s.hinge === 'start' ? g.j0 : g.j1;
+    const other = s.hinge === 'start' ? g.j1 : g.j0;
+    const hf = off(hinge, s.side * h);
+    const tip = off(hf, s.side * g.w);
+    const of = off(other, s.side * h);
+    seg(hf, tip); // door leaf
+    const a0 = Math.atan2(tip.y - hf.y, tip.x - hf.x);
+    const a1 = Math.atan2(of.y - hf.y, of.x - hf.x);
+    let delta = a1 - a0;
+    while (delta > Math.PI) delta -= 2 * Math.PI;
+    while (delta <= -Math.PI) delta += 2 * Math.PI;
+    arcs.push({ cx: hf.x, cy: hf.y, r: g.w, a0, a1, ccw: delta < 0, x0: tip.x, y0: tip.y, x1: of.x, y1: of.y });
+  } else if (s.kind === 'window') {
+    // Sill lines on both faces plus a double line for the glass.
+    seg(off(g.j0, h), off(g.j1, h));
+    seg(off(g.j0, -h), off(g.j1, -h));
+    seg(off(g.j0, g.th * 0.1), off(g.j1, g.th * 0.1));
+    seg(off(g.j0, -g.th * 0.1), off(g.j1, -g.th * 0.1));
+  }
+  return { lines, arcs, gap: [off(g.j0, h), off(g.j1, h), off(g.j1, -h), off(g.j0, -h)] };
+}
+
+function drawOpening(ctx: CanvasRenderingContext2D, doc: Doc, s: OpeningShape, o: RenderOpts) {
+  const parts = openingParts(doc, s);
+  if (!parts) return;
+  if (o.previewGap) {
+    // The real gap is cut when the opening is in the document; previews just blank it out.
+    const g = parts.gap;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(g[0].x, g[0].y);
+    for (const p of g.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.strokeStyle = s.style.stroke;
+  ctx.lineWidth = lineW(s.style, doc, o);
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  for (const [x0, y0, x1, y1] of parts.lines) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); }
+  ctx.stroke();
+  for (const a of parts.arcs) {
+    ctx.beginPath();
+    ctx.lineWidth = lineW(s.style, doc, o) * 0.6;
+    ctx.arc(a.cx, a.cy, a.r, a.a0, a.a1, a.ccw);
+    ctx.stroke();
+  }
+}
+
+function strokeSeg(ctx: CanvasRenderingContext2D, w: { a: { x: number; y: number }; b: { x: number; y: number } }) {
+  ctx.beginPath();
+  ctx.moveTo(w.a.x, w.a.y);
+  ctx.lineTo(w.b.x, w.b.y);
+  ctx.stroke();
+}
+
+function applyStroke(ctx: CanvasRenderingContext2D, style: Style, doc: Doc, o: RenderOpts) {
+  const lw = lineW(style, doc, o);
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = style.stroke;
+  ctx.setLineDash(dashArray(style, doc, lw));
+  ctx.lineCap = style.dash === 'dotted' ? 'round' : 'butt';
+}
+
+export function drawShape(ctx: CanvasRenderingContext2D, doc: Doc, s: Shape, o: RenderOpts) {
+  ctx.save();
+  switch (s.type) {
+    case 'line':
+      applyStroke(ctx, s.style, doc, o);
+      strokeSeg(ctx, s);
+      break;
+    case 'wall':
+      drawWalls(ctx, doc, [s], o);
+      break;
+    case 'rect':
+      ctx.beginPath();
+      ctx.rect(s.x, s.y, s.w, s.h);
+      fillStroke(ctx, s.style, doc, o);
+      break;
+    case 'ellipse':
+      ctx.beginPath();
+      ctx.ellipse(s.cx, s.cy, Math.max(s.rx, 0.001), Math.max(s.ry, 0.001), 0, 0, Math.PI * 2);
+      fillStroke(ctx, s.style, doc, o);
+      break;
+    case 'poly':
+      if (s.pts.length < 2) break;
+      ctx.beginPath();
+      ctx.moveTo(s.pts[0].x, s.pts[0].y);
+      for (const p of s.pts.slice(1)) ctx.lineTo(p.x, p.y);
+      if (s.closed) ctx.closePath();
+      fillStroke(ctx, s.closed ? s.style : { ...s.style, fill: null }, doc, o);
+      break;
+    case 'text':
+      drawText(ctx, doc, s);
+      break;
+    case 'dim':
+      drawDim(ctx, doc, s, o);
+      break;
+    case 'opening':
+      drawOpening(ctx, doc, s, o);
+      break;
+  }
+  ctx.restore();
+}
+
+function fillStroke(ctx: CanvasRenderingContext2D, style: Style, doc: Doc, o: RenderOpts) {
+  if (style.fill) {
+    ctx.fillStyle = style.fill;
+    ctx.fill();
+  }
+  if (style.strokeWidth > 0) {
+    applyStroke(ctx, style, doc, o);
+    ctx.stroke();
+  }
+}
+
+function drawText(ctx: CanvasRenderingContext2D, doc: Doc, s: TextShape) {
+  const h = textHeight(s, doc);
+  ctx.fillStyle = s.style.stroke;
+  ctx.font = `${h}px ${FONT_FAMILY}`;
+  ctx.textBaseline = 'top';
+  textLines(s).forEach((line, i) => ctx.fillText(line, s.x, s.y + i * h * 1.2));
+}
+
+/** Angle (radians) that keeps text along direction d reading left-to-right / bottom-to-top. */
+export function readableAngle(d: { x: number; y: number }) {
+  let a = Math.atan2(d.y, d.x);
+  if (a > Math.PI / 2 + 1e-6) a -= Math.PI;
+  else if (a <= -Math.PI / 2 - 1e-6) a += Math.PI;
+  return a;
+}
+
+export interface DimParts {
+  lines: [number, number, number, number][];
+  text: string;
+  textPos: { x: number; y: number };
+  textAngle: number;
+  textH: number;
+}
+
+/** Shared dimension layout for canvas and SVG output. */
+export function dimParts(doc: Doc, s: DimShape): DimParts {
+  const g = dimGeometry(doc, s);
+  const k = doc.scale;
+  const lines: DimParts['lines'] = [];
+  const seg = (p: { x: number; y: number }, q: { x: number; y: number }) => lines.push([p.x, p.y, q.x, q.y]);
+  // Extension lines run from the measured point toward the dimension line.
+  for (const [p, q] of [[g.a, g.a2], [g.b, g.b2]] as const) {
+    const v = sub(q, p);
+    if (len(v) > DIM_EXT_GAP_MM * k) {
+      const e = norm(v);
+      seg(add(p, mul(e, DIM_EXT_GAP_MM * k)), add(q, mul(e, DIM_EXT_OVER_MM * k)));
+    }
+  }
+  const over = mul(g.dir, DIM_EXT_OVER_MM * k * 0.8);
+  seg(sub(g.a2, over), add(g.b2, over));
+  // Architectural oblique ticks.
+  const t = mul(norm(add(g.dir, g.n)), (DIM_TICK_MM * k) / 2);
+  for (const p of [g.a2, g.b2]) seg(sub(p, t), add(p, t));
+  const side = s.offset >= 0 ? g.n : mul(g.n, -1);
+  const textH = DIM_TEXT_MM * k;
+  return {
+    lines,
+    // Plans conventionally omit the metric unit on dimensions; imperial keeps ' and ".
+    text: formatLen(g.length, doc.units, false),
+    textPos: add(mid(g.a2, g.b2), mul(side, textH * 0.95)),
+    textAngle: readableAngle(g.dir),
+    textH,
+  };
+}
+
+function drawDim(ctx: CanvasRenderingContext2D, doc: Doc, s: DimShape, o: RenderOpts) {
+  const p = dimParts(doc, s);
+  ctx.strokeStyle = s.style.stroke;
+  ctx.lineWidth = lineW(s.style, doc, o);
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  for (const [x0, y0, x1, y1] of p.lines) {
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+  }
+  ctx.stroke();
+  ctx.translate(p.textPos.x, p.textPos.y);
+  ctx.rotate(p.textAngle);
+  ctx.font = `${p.textH}px ${FONT_FAMILY}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = s.style.stroke;
+  ctx.fillText(p.text, 0, 0);
+}
+
+export const visibleShapes = (doc: Doc) => doc.shapes.filter((s) => isVisible(doc, s));

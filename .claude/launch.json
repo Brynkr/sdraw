@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "sdraw-web", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "--strictPort", "--port", "5173"], "port": 5173 }
+  ]
+}

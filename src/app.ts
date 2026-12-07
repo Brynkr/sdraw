@@ -1,0 +1,319 @@
+// Application state, undo history and document-level actions.
+
+import { Pt, Box, emptyBox, unionBox, boxValid } from './geom';
+import {
+  Doc, Shape, ShapeType, Style, newDoc, newId, defaultStyles, syncDims, moveShape, bounds, isVisible,
+  isEditable, cloneShape, Layer,
+} from './model';
+import { Units, isImperial } from './units';
+
+export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'pan';
+
+export interface View { z: number; tx: number; ty: number }
+
+export const app = {
+  doc: newDoc() as Doc,
+  sel: new Set<string>(),
+  tool: 'select' as ToolName,
+  /** z = screen pixels (CSS) per model mm; (tx, ty) = screen position of the model origin. */
+  view: { z: 0.12, tx: 80, ty: 80 } as View,
+  styles: defaultStyles() as Record<ShapeType, Style>,
+  wallThickness: 100,
+  doorWidth: 900,
+  windowWidth: 1200,
+  textSize: 10,
+  snap: { grid: true, points: true, angles: true },
+  showGrid: true,
+  filePath: null as string | null,
+  fileName: 'Untitled',
+  savedSnapshot: '',
+  hint: '',
+};
+
+// ---------- change notification ----------
+
+type Listener = () => void;
+const changeListeners: Listener[] = [];
+const redrawListeners: Listener[] = [];
+export const onChange = (f: Listener) => changeListeners.push(f);
+export const onRedraw = (f: Listener) => redrawListeners.push(f);
+
+let redrawQueued = false;
+/** Schedule a canvas repaint. */
+export function redraw() {
+  if (redrawQueued) return;
+  redrawQueued = true;
+  requestAnimationFrame(() => {
+    redrawQueued = false;
+    redrawListeners.forEach((f) => f());
+  });
+}
+/** Document or selection changed: refresh panels and canvas. */
+export function changed() {
+  changeListeners.forEach((f) => f());
+  redraw();
+}
+
+export function setHint(h: string) {
+  if (app.hint === h) return;
+  app.hint = h;
+  changeListeners.forEach((f) => f());
+}
+
+// ---------- history ----------
+
+const undoStack: string[] = [];
+const redoStack: string[] = [];
+const MAX_UNDO = 300;
+let pending: string | null = null;
+
+/** Snapshot before a change. Pair with commit() (or cancel()). */
+export function begin() {
+  if (pending === null) pending = JSON.stringify(app.doc);
+}
+export function commit() {
+  syncDims(app.doc);
+  if (pending === null) return changed();
+  const before = pending;
+  pending = null;
+  if (JSON.stringify(app.doc) !== before) {
+    undoStack.push(before);
+    if (undoStack.length > MAX_UNDO) undoStack.shift();
+    redoStack.length = 0;
+  }
+  changed();
+}
+export function cancel() {
+  if (pending !== null) {
+    app.doc = JSON.parse(pending);
+    pending = null;
+    changed();
+  }
+}
+export function mutate(fn: () => void) {
+  begin();
+  fn();
+  commit();
+}
+export const canUndo = () => undoStack.length > 0;
+export const canRedo = () => redoStack.length > 0;
+
+export function undo() {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  redoStack.push(JSON.stringify(app.doc));
+  app.doc = JSON.parse(prev);
+  pruneSelection();
+  changed();
+}
+export function redo() {
+  const next = redoStack.pop();
+  if (!next) return;
+  undoStack.push(JSON.stringify(app.doc));
+  app.doc = JSON.parse(next);
+  pruneSelection();
+  changed();
+}
+
+function pruneSelection() {
+  const ids = new Set(app.doc.shapes.map((s) => s.id));
+  for (const id of [...app.sel]) if (!ids.has(id)) app.sel.delete(id);
+}
+
+export const isDirty = () => JSON.stringify(app.doc) !== app.savedSnapshot;
+
+export function markSaved(path: string | null, name: string) {
+  app.filePath = path;
+  app.fileName = name;
+  app.savedSnapshot = JSON.stringify(app.doc);
+  changed();
+}
+
+export function loadDoc(doc: Doc, path: string | null, name: string) {
+  app.doc = doc;
+  app.sel.clear();
+  undoStack.length = 0;
+  redoStack.length = 0;
+  pending = null;
+  setUnitDefaults(doc.units);
+  markSaved(path, name);
+}
+
+/** Tool sizes that suit the unit system (metric round numbers vs. inches). */
+export function setUnitDefaults(units: Units) {
+  const imp = isImperial(units);
+  app.wallThickness = imp ? 114.3 : 100; // 4½"
+  app.doorWidth = imp ? 914.4 : 900; // 36"
+  app.windowWidth = imp ? 1219.2 : 1200; // 48"
+}
+
+export function newDocument(units: Units = app.doc.units) {
+  loadDoc(newDoc(units), null, 'Untitled');
+}
+
+// ---------- shapes & selection ----------
+
+export const shapeById = (id: string) => app.doc.shapes.find((s) => s.id === id);
+export const selectedShapes = () => app.doc.shapes.filter((s) => app.sel.has(s.id));
+
+type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type ShapeInit = DistOmit<Shape, 'id' | 'layer' | 'style'> & { style?: Style };
+
+export function addShape<T extends Shape = Shape>(partial: ShapeInit): T {
+  const s = {
+    ...partial,
+    id: newId(),
+    layer: app.doc.activeLayer,
+    style: partial.style ?? { ...app.styles[partial.type] },
+  } as unknown as T;
+  app.doc.shapes.push(s);
+  return s;
+}
+
+export function select(ids: string[], additive = false) {
+  if (!additive) app.sel.clear();
+  for (const id of ids) {
+    if (additive && app.sel.has(id)) app.sel.delete(id);
+    else app.sel.add(id);
+  }
+  changed();
+}
+
+export function deleteSelection() {
+  if (!app.sel.size) return;
+  mutate(() => {
+    app.doc.shapes = app.doc.shapes.filter((s) => !app.sel.has(s.id));
+    app.sel.clear();
+  });
+}
+
+export function selectAll() {
+  app.sel = new Set(app.doc.shapes.filter((s) => isEditable(app.doc, s)).map((s) => s.id));
+  changed();
+}
+
+export function moveSelection(d: Pt) {
+  if (!app.sel.size) return;
+  mutate(() => {
+    for (const s of selectedShapes()) moveShape(s, d, app.doc, app.sel);
+  });
+}
+
+let clipboard: Shape[] = [];
+let pasteCount = 0;
+
+/** The selection plus any doors/windows in selected walls, in drawing order. */
+function selectionWithHosted(): Shape[] {
+  const ids = new Set(app.sel);
+  for (const s of app.doc.shapes) if (s.type === 'opening' && ids.has(s.wall)) ids.add(s.id);
+  return app.doc.shapes.filter((s) => ids.has(s.id));
+}
+
+export function copySelection() {
+  clipboard = selectionWithHosted().map(cloneShape);
+  pasteCount = 0;
+}
+export function cutSelection() {
+  copySelection();
+  deleteSelection();
+}
+
+/** Insert copies of shapes, remapping dimension attachments among the copies. */
+function insertCopies(src: Shape[], offset: Pt) {
+  const idMap = new Map<string, string>();
+  const copies = src.map((s) => {
+    const c = cloneShape(s);
+    c.id = newId();
+    idMap.set(s.id, c.id);
+    if (!app.doc.layers.some((l) => l.id === c.layer)) c.layer = app.doc.activeLayer;
+    return c;
+  });
+  const moving = new Set(copies.map((c) => c.id));
+  const wallIds = new Set(app.doc.shapes.filter((s) => s.type === 'wall').map((s) => s.id));
+  for (const c of copies) {
+    // A copied door/window goes in the copied wall, or stays in its original wall.
+    if (c.type === 'opening' && idMap.has(c.wall)) c.wall = idMap.get(c.wall)!;
+    if (c.type === 'dim') {
+      for (const k of ['a', 'b'] as const) {
+        const r = c[k].ref;
+        if (r && idMap.has(r.id)) r.id = idMap.get(r.id)!;
+        else delete c[k].ref;
+      }
+    }
+  }
+  app.doc.shapes.push(...copies.filter((c) => c.type !== 'opening' || wallIds.has(c.wall) || moving.has(c.wall)));
+  for (const c of copies) moveShape(c, offset, app.doc, moving);
+  app.sel = moving;
+}
+
+export function paste() {
+  if (!clipboard.length) return;
+  pasteCount++;
+  const step = app.doc.grid * pasteCount;
+  mutate(() => insertCopies(clipboard, { x: step, y: step }));
+}
+export function duplicate() {
+  if (!app.sel.size) return;
+  mutate(() => insertCopies(selectionWithHosted(), { x: app.doc.grid, y: app.doc.grid }));
+}
+
+/** Change the stacking order of the selection within its layer. */
+export function arrange(where: 'front' | 'back') {
+  if (!app.sel.size) return;
+  mutate(() => {
+    const sel = app.doc.shapes.filter((s) => app.sel.has(s.id));
+    const rest = app.doc.shapes.filter((s) => !app.sel.has(s.id));
+    app.doc.shapes = where === 'front' ? [...rest, ...sel] : [...sel, ...rest];
+  });
+}
+
+export function docBounds(onlySelected = false): Box | null {
+  let b = emptyBox();
+  for (const s of app.doc.shapes) {
+    if (!isVisible(app.doc, s)) continue;
+    if (onlySelected && !app.sel.has(s.id)) continue;
+    b = unionBox(b, bounds(s, app.doc));
+  }
+  return boxValid(b) ? b : null;
+}
+
+// ---------- layers ----------
+
+export const activeLayer = (): Layer => app.doc.layers.find((l) => l.id === app.doc.activeLayer) ?? app.doc.layers[0];
+
+export function addLayer() {
+  mutate(() => {
+    const n = app.doc.layers.length + 1;
+    const l: Layer = { id: newId(), name: `Layer ${n}`, visible: true, locked: false };
+    const i = app.doc.layers.findIndex((x) => x.id === app.doc.activeLayer);
+    app.doc.layers.splice(i + 1, 0, l);
+    app.doc.activeLayer = l.id;
+  });
+}
+
+export function deleteLayer(id: string) {
+  if (app.doc.layers.length <= 1) return;
+  mutate(() => {
+    app.doc.shapes = app.doc.shapes.filter((s) => s.layer !== id);
+    const i = app.doc.layers.findIndex((l) => l.id === id);
+    app.doc.layers.splice(i, 1);
+    if (app.doc.activeLayer === id) app.doc.activeLayer = app.doc.layers[Math.max(0, i - 1)].id;
+    pruneSelection();
+  });
+}
+
+export function moveLayer(id: string, dir: 1 | -1) {
+  const i = app.doc.layers.findIndex((l) => l.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= app.doc.layers.length) return;
+  mutate(() => {
+    const [l] = app.doc.layers.splice(i, 1);
+    app.doc.layers.splice(j, 0, l);
+  });
+}
+
+export function moveSelectionToLayer(layerId: string) {
+  mutate(() => {
+    for (const s of selectedShapes()) s.layer = layerId;
+  });
+}

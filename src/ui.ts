@@ -1,0 +1,545 @@
+// Toolbar, properties panel, layers panel and status bar.
+
+import { setUnitDefaults } from './app';
+import { app, onChange, mutate, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
+import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
+import { Units, UNIT_LABEL, formatLen, formatField, parseLen, defaultGrid, isImperial } from './units';
+import { dist, angleDeg, dirFromDeg, add, mul } from './geom';
+import { currentTool, setTool } from './tools';
+import { run } from './commands';
+import { onCursorMove } from './canvas';
+import { desktop, isDesktop, MOD } from './platform';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K, attrs: Record<string, unknown> = {}, ...kids: (Node | string | null | false)[]
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+    else if (k === 'class') el.className = v as string;
+    else if (k in el && k !== 'list') (el as unknown as Record<string, unknown>)[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== false) el.append(c);
+  return el;
+}
+
+// ---------------------------------------------------------------- toolbar
+
+const ICONS: Record<ToolName, string> = {
+  select: '<path d="M5 3l10 6.5-4.6 1 2.8 5.2-1.9 1-2.8-5.2L5 15z"/>',
+  line: '<path d="M4 16L16 4" stroke-width="1.8"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="4" r="1.6"/>',
+  wall: '<path d="M3 15V5h14v4H8v6z" fill-opacity=".35"/><path d="M3 15V5h14v4H8v6z" fill="none" stroke-width="1.4"/>',
+  rect: '<rect x="3.5" y="5.5" width="13" height="9" fill="none" stroke-width="1.6"/>',
+  ellipse: '<ellipse cx="10" cy="10" rx="7" ry="5" fill="none" stroke-width="1.6"/>',
+  poly: '<path d="M3 15l4-9 5 5 5-7" fill="none" stroke-width="1.6"/>',
+  text: '<path d="M4 5h12M10 5v11" fill="none" stroke-width="2"/>',
+  dim: '<path d="M3 7v8M17 7v8M3 11h14M2 13l2-4M16 13l2-4" fill="none" stroke-width="1.4"/>',
+  door: '<path d="M4 16h3M13 16h3M7 16V5" fill="none" stroke-width="1.6"/><path d="M7 5a11 11 0 0111 11" fill="none" stroke-width="1"/>',
+  window: '<path d="M2 8h4M14 8h4M2 12h4M14 12h4M6 7v6M14 7v6M6 9.3h8M6 10.7h8" fill="none" stroke-width="1.2"/>',
+  pan: '<path d="M7 10V5.5a1.2 1.2 0 012.4 0V9m0-3.5V4.2a1.2 1.2 0 012.4 0V9m0-3.3a1.2 1.2 0 012.4 0V10m0-2.5a1.2 1.2 0 012.4 0v4.5c0 3-2 5-5 5h-1c-2 0-3-1-4-2.3L3.6 11.4a1.2 1.2 0 011.9-1.4L7 11.5" fill="none" stroke-width="1.3"/>',
+};
+export const TOOL_KEYS: Record<string, ToolName> = {
+  v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
+};
+const TOOL_NAMES: Record<ToolName, string> = {
+  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', pan: 'Pan',
+};
+
+function buildToolbar() {
+  const bar = $('toolbar');
+  const keyOf = (t: ToolName) => Object.entries(TOOL_KEYS).find(([, v]) => v === t)![0].toUpperCase();
+  const groups: ToolName[][] = [['select', 'pan'], ['wall', 'door', 'window'], ['line', 'poly', 'rect', 'ellipse'], ['dim', 'text']];
+  for (const g of groups) {
+    const div = h('div', { class: 'tool-group' });
+    for (const t of g) {
+      div.append(h('button', {
+        class: 'tool', 'data-tool': t, title: `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-label': TOOL_NAMES[t],
+        onclick: () => setTool(t),
+        innerHTML: `<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor">${ICONS[t]}</svg>`,
+      }));
+    }
+    bar.append(div);
+  }
+}
+
+function refreshToolbar() {
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#toolbar .tool')) {
+    b.classList.toggle('active', b.dataset.tool === app.tool);
+  }
+}
+
+// ---------------------------------------------------------------- fields
+
+const u = () => app.doc.units;
+const fmtF = (mm: number) => formatField(mm, u());
+
+function lenField(label: string, key: string, value: number, apply: (mm: number) => void, opts: { min?: number } = {}) {
+  const input = h('input', { type: 'text', value: fmtF(value), 'data-key': key, spellcheck: false });
+  const commitVal = () => {
+    const v = parseLen(input.value, u());
+    if (v === null || (opts.min !== undefined && v < opts.min)) {
+      input.classList.add('bad');
+      return;
+    }
+    input.classList.remove('bad');
+    if (Math.abs(v - value) > 1e-9) apply(v);
+  };
+  input.addEventListener('change', commitVal);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { commitVal(); input.select(); } });
+  return h('label', { class: 'field' }, h('span', {}, label), input);
+}
+
+function numField(label: string, key: string, value: number, apply: (v: number) => void, suffix = '', step?: number) {
+  const input = h('input', { type: 'number', value: String(+value.toFixed(4)), 'data-key': key, step: step ?? 'any' });
+  input.addEventListener('change', () => {
+    const v = parseFloat(input.value);
+    if (isFinite(v)) apply(v);
+  });
+  return h('label', { class: 'field' }, h('span', {}, suffix ? `${label} (${suffix})` : label), input);
+}
+
+function readout(label: string, text: string) {
+  return h('div', { class: 'field readout' }, h('span', {}, label), h('output', {}, text));
+}
+
+function selectField<T extends string>(label: string, key: string, value: T, options: [T, string][], apply: (v: T) => void) {
+  const sel = h('select', { 'data-key': key, onchange: () => apply(sel.value as T) },
+    ...options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
+  return h('label', { class: 'field' }, h('span', {}, label), sel);
+}
+
+const section = (title: string, ...kids: (Node | null | false)[]) =>
+  h('div', { class: 'section' }, h('h3', {}, title), ...kids);
+
+const edit = (fn: (s: Shape) => void) => mutate(() => selectedShapes().forEach(fn));
+
+// ---------------------------------------------------------------- properties panel
+
+const WEIGHTS = [0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4, 2];
+
+function areaText(mm2: number) {
+  return isImperial(u()) ? `${(mm2 / 92903.04).toFixed(2)} ft²` : `${(mm2 / 1e6).toFixed(2)} m²`;
+}
+
+function polyArea(pts: { x: number; y: number }[]) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    a += p.x * q.y - q.x * p.y;
+  }
+  return Math.abs(a / 2);
+}
+
+function geometryFields(s: Shape): Node[] {
+  switch (s.type) {
+    case 'line':
+    case 'wall': {
+      const L = dist(s.a, s.b), ang = angleDeg(s.a, s.b);
+      const out: Node[] = [
+        h('div', { class: 'row2' },
+          lenField('Start X', 'ax', s.a.x, (v) => edit((x) => { (x as typeof s).a.x = v; })),
+          lenField('Start Y', 'ay', s.a.y, (v) => edit((x) => { (x as typeof s).a.y = v; }))),
+        h('div', { class: 'row2' },
+          lenField('End X', 'bx', s.b.x, (v) => edit((x) => { (x as typeof s).b.x = v; })),
+          lenField('End Y', 'by', s.b.y, (v) => edit((x) => { (x as typeof s).b.y = v; }))),
+        h('div', { class: 'row2' },
+          lenField('Length', 'len', L, (v) => edit((x) => { const t = x as typeof s; t.b = add(t.a, mul(dirFromDeg(ang), v)); }), { min: 0.001 }),
+          numField('Angle', 'ang', +ang.toFixed(2), (v) => edit((x) => { const t = x as typeof s; t.b = add(t.a, mul(dirFromDeg(v), L)); }), '°')),
+      ];
+      if (s.type === 'wall') {
+        out.push(lenField('Thickness', 'thick', s.thickness, (v) => {
+          app.wallThickness = v;
+          edit((x) => { if (x.type === 'wall') x.thickness = v; });
+        }, { min: 1 }));
+      }
+      return out;
+    }
+    case 'rect':
+      return [
+        h('div', { class: 'row2' },
+          lenField('X', 'x', s.x, (v) => edit((x) => { (x as typeof s).x = v; })),
+          lenField('Y', 'y', s.y, (v) => edit((x) => { (x as typeof s).y = v; }))),
+        h('div', { class: 'row2' },
+          lenField('Width', 'w', s.w, (v) => edit((x) => { (x as typeof s).w = v; }), { min: 0.001 }),
+          lenField('Height', 'h', s.h, (v) => edit((x) => { (x as typeof s).h = v; }), { min: 0.001 })),
+        readout('Area', areaText(s.w * s.h)),
+      ];
+    case 'ellipse':
+      return [
+        h('div', { class: 'row2' },
+          lenField('Center X', 'cx', s.cx, (v) => edit((x) => { (x as typeof s).cx = v; })),
+          lenField('Center Y', 'cy', s.cy, (v) => edit((x) => { (x as typeof s).cy = v; }))),
+        h('div', { class: 'row2' },
+          lenField('Width', 'w', s.rx * 2, (v) => edit((x) => { (x as typeof s).rx = v / 2; }), { min: 0.001 }),
+          lenField('Height', 'h', s.ry * 2, (v) => edit((x) => { (x as typeof s).ry = v / 2; }), { min: 0.001 })),
+        readout('Area', areaText(Math.PI * s.rx * s.ry)),
+      ];
+    case 'poly': {
+      let per = 0;
+      for (let i = 1; i < s.pts.length; i++) per += dist(s.pts[i - 1], s.pts[i]);
+      if (s.closed && s.pts.length > 2) per += dist(s.pts[s.pts.length - 1], s.pts[0]);
+      return [
+        h('label', { class: 'check' },
+          h('input', { type: 'checkbox', checked: s.closed, onchange: (e: Event) => edit((x) => { if (x.type === 'poly') x.closed = (e.target as HTMLInputElement).checked; }) }),
+          'Closed shape'),
+        readout('Points', String(s.pts.length)),
+        readout(s.closed ? 'Perimeter' : 'Length', formatLen(per, u())),
+        s.closed ? readout('Area', areaText(polyArea(s.pts))) : null,
+      ].filter(Boolean) as Node[];
+    }
+    case 'text': {
+      const ta = h('textarea', { value: s.text, rows: 3, 'data-key': 'text' });
+      ta.addEventListener('change', () => edit((x) => { if (x.type === 'text' && ta.value.trim()) x.text = ta.value; }));
+      return [
+        h('label', { class: 'field' }, h('span', {}, 'Text'), ta),
+        numField('Size', 'size', s.size, (v) => { if (v > 0) { app.textSize = v; edit((x) => { if (x.type === 'text') x.size = v; }); } }, 'pt', 1),
+      ];
+    }
+    case 'opening': {
+      const g = openingGeom(app.doc, s);
+      if (!g) return [];
+      const e0 = g.t - g.w / 2, e1 = g.L - g.t - g.w / 2;
+      const setO = (fn: (o: OpeningShape, L: number) => void) => edit((x) => {
+        if (x.type !== 'opening') return;
+        const gx = openingGeom(app.doc, x);
+        if (gx) fn(x, gx.L);
+      });
+      return [
+        selectField<OpeningKind>('Type', 'kind', s.kind, (Object.keys(OPENING_LABEL) as OpeningKind[]).map((k) => [k, OPENING_LABEL[k]]),
+          (v) => setO((o) => { o.kind = v; })),
+        lenField('Width', 'ow', s.width, (v) => {
+          if (s.kind === 'door') app.doorWidth = v; else if (s.kind === 'window') app.windowWidth = v;
+          setO((o, L) => { o.width = Math.min(v, L); o.t = clampT(o.t, o.width, L); });
+        }, { min: 10 }),
+        h('div', { class: 'row2' },
+          lenField('From start', 'e0', e0, (v) => setO((o, L) => { o.t = clampT(v + o.width / 2, o.width, L); }), { min: 0 }),
+          lenField('From end', 'e1', e1, (v) => setO((o, L) => { o.t = clampT(L - v - o.width / 2, o.width, L); }), { min: 0 })),
+        s.kind === 'door' ? h('div', { class: 'buttons' },
+          h('button', { onclick: () => setO((o) => { o.side = o.side === 1 ? -1 : 1; }), title: 'Swing to the other side of the wall' }, 'Flip side'),
+          h('button', { onclick: () => setO((o) => { o.hinge = o.hinge === 'start' ? 'end' : 'start'; }), title: 'Hinge on the other jamb' }, 'Flip hinge')) : null,
+        h('p', { class: 'note' }, 'Distances are measured along the wall centreline. Drag it to slide along the wall; drag a jamb to resize.'),
+      ].filter(Boolean) as Node[];
+    }
+    case 'dim': {
+      const g = dimGeometry(app.doc, s);
+      const attached = [s.a.ref, s.b.ref].filter(Boolean).length;
+      return [
+        readout('Measures', formatLen(g.length, u())),
+        selectField('Direction', 'mode', s.mode, [['aligned', 'Aligned'], ['h', 'Horizontal'], ['v', 'Vertical']],
+          (v) => edit((x) => { if (x.type === 'dim') x.mode = v; })),
+        lenField('Offset', 'off', s.offset, (v) => edit((x) => { if (x.type === 'dim') x.offset = v; })),
+        h('p', { class: 'note' }, attached === 2 ? 'Attached at both ends — follows the shapes it measures.'
+          : attached === 1 ? 'Attached at one end.' : 'Not attached (fixed points).'),
+      ];
+    }
+  }
+}
+
+function styleFields(shapes: Shape[]): Node[] {
+  const s0 = shapes[0];
+  const st = s0.style;
+  const types = new Set(shapes.map((s) => s.type));
+  const canFill = [...types].some((t) => t === 'rect' || t === 'ellipse' || t === 'poly' || t === 'wall');
+  const onlyText = types.size === 1 && types.has('text');
+  const setStyle = (patch: Partial<Style>) => {
+    edit((x) => Object.assign(x.style, patch));
+    for (const t of types) Object.assign(app.styles[t], patch); // becomes the default for new shapes
+  };
+  const color = (key: string, value: string, apply: (v: string) => void) => {
+    const inp = h('input', { type: 'color', value, 'data-key': key });
+    inp.addEventListener('change', () => apply(inp.value));
+    return inp;
+  };
+  const out: Node[] = [
+    h('label', { class: 'field' }, h('span', {}, onlyText ? 'Colour' : 'Line colour'), color('stroke', st.stroke, (v) => setStyle({ stroke: v }))),
+  ];
+  if (!onlyText) {
+    out.push(selectField('Line weight', 'weight', String(st.strokeWidth),
+      [...new Set([...WEIGHTS, st.strokeWidth])].sort((a, b) => a - b).map((w) => [String(w), `${w} mm`] as [string, string]),
+      (v) => setStyle({ strokeWidth: parseFloat(v) })));
+    out.push(selectField<Dash>('Line style', 'dash', st.dash, [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']],
+      (v) => setStyle({ dash: v })));
+  }
+  if (canFill) {
+    const fillOn = h('input', { type: 'checkbox', checked: !!st.fill, 'data-key': 'fillon' });
+    const fillColor = color('fill', st.fill ?? '#dddddd', (v) => setStyle({ fill: v }));
+    fillOn.addEventListener('change', () => setStyle({ fill: fillOn.checked ? fillColor.value : null }));
+    out.push(h('label', { class: 'field' }, h('span', {}, 'Fill'), h('span', { class: 'inline' }, fillOn, fillColor)));
+  }
+  return out;
+}
+
+function docFields(): Node[] {
+  const d = app.doc;
+  const out: Node[] = [
+    selectField<Units>('Units', 'units', d.units, (Object.keys(UNIT_LABEL) as Units[]).map((k) => [k, UNIT_LABEL[k]]), (v) => {
+      mutate(() => {
+        const wasImperial = isImperial(d.units);
+        d.units = v;
+        if (wasImperial !== isImperial(v)) {
+          const g = defaultGrid(v);
+          d.grid = g.grid; d.gridMajor = g.major;
+          setUnitDefaults(v);
+        }
+      });
+    }),
+    numField('Scale  1 :', 'scale', d.scale, (v) => { if (v > 0) mutate(() => { d.scale = v; }); }, '', 1),
+    lenField('Grid spacing', 'grid', d.grid, (v) => mutate(() => { d.grid = v; }), { min: 0.1 }),
+  ];
+  return out;
+}
+
+function toolFields(): Node[] {
+  if (app.tool === 'wall') {
+    return [section('Wall tool',
+      lenField('Thickness', 'tool-thick', app.wallThickness, (v) => { app.wallThickness = v; changed(); }, { min: 1 }))];
+  }
+  if (app.tool === 'door' || app.tool === 'window') {
+    const isDoor = app.tool === 'door';
+    return [section(isDoor ? 'Door tool' : 'Window tool',
+      lenField('Width', 'tool-ow', isDoor ? app.doorWidth : app.windowWidth, (v) => {
+        if (isDoor) app.doorWidth = v; else app.windowWidth = v;
+        changed();
+      }, { min: 10 }))];
+  }
+  if (app.tool === 'text') {
+    return [section('Text tool', numField('Size', 'tool-size', app.textSize, (v) => { if (v > 0) { app.textSize = v; changed(); } }, 'pt', 1))];
+  }
+  return [];
+}
+
+let propsSig = '';
+function refreshProps() {
+  const shapes = selectedShapes();
+  const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles]);
+  if (sig === propsSig) return;
+  propsSig = sig;
+  const panel = $('props');
+  const focusedKey = (document.activeElement as HTMLElement | null)?.dataset?.key;
+  const hadFocusInPanel = panel.contains(document.activeElement);
+  panel.replaceChildren();
+
+  if (!shapes.length) {
+    panel.append(section('Drawing', ...docFields()), ...toolFields());
+    panel.append(h('p', { class: 'note' }, 'Select a shape to edit its size, position and style.'));
+  } else {
+    const types = new Set(shapes.map((s) => s.type));
+    const title = shapes.length === 1 ? shapeLabel(shapes[0]) : types.size === 1
+      ? `${shapes.length} × ${TYPE_LABEL[shapes[0].type as ShapeType]}` : `${shapes.length} shapes`;
+    if (shapes.length === 1) panel.append(section(title, ...geometryFields(shapes[0])));
+    else if (types.size === 1 && types.has('wall')) {
+      const t = (shapes[0] as Extract<Shape, { type: 'wall' }>).thickness;
+      panel.append(section(title, lenField('Thickness', 'thick', t, (v) => { app.wallThickness = v; edit((x) => { if (x.type === 'wall') x.thickness = v; }); }, { min: 1 })));
+    } else panel.append(section(title));
+    panel.append(section('Style', ...styleFields(shapes)));
+    const layerIds = new Set(shapes.map((s) => s.layer));
+    panel.append(section('Arrange',
+      selectField('Layer', 'layer', layerIds.size === 1 ? [...layerIds][0] : '', [
+        ...(layerIds.size > 1 ? [['', '(mixed)'] as [string, string]] : []),
+        ...app.doc.layers.slice().reverse().map((l) => [l.id, l.name] as [string, string]),
+      ], (v) => { if (v) moveSelectionToLayer(v); }),
+      h('div', { class: 'buttons' },
+        h('button', { onclick: () => arrange('front'), title: 'Bring to front' }, 'To front'),
+        h('button', { onclick: () => arrange('back'), title: 'Send to back' }, 'To back'),
+        h('button', { class: 'danger', onclick: () => deleteSelection(), title: 'Delete' }, 'Delete')),
+    ));
+  }
+  if (hadFocusInPanel && focusedKey) panel.querySelector<HTMLElement>(`[data-key="${focusedKey}"]`)?.focus();
+}
+
+// ---------------------------------------------------------------- layers panel
+
+let layersSig = '';
+function refreshLayers() {
+  const counts = new Map<string, number>();
+  for (const s of app.doc.shapes) counts.set(s.layer, (counts.get(s.layer) ?? 0) + 1);
+  const selLayers = new Set(selectedShapes().map((s) => s.layer));
+  const sig = JSON.stringify([app.doc.layers, app.doc.activeLayer, [...counts], [...selLayers]]);
+  if (sig === layersSig) return;
+  layersSig = sig;
+  const list = $('layer-list');
+  list.replaceChildren();
+  for (const l of app.doc.layers.slice().reverse()) {
+    const name = h('span', { class: 'layer-name', title: 'Double-click to rename' }, l.name);
+    name.addEventListener('dblclick', () => {
+      const inp = h('input', { type: 'text', value: l.name, class: 'rename' });
+      const done = (save: boolean) => {
+        const v = inp.value.trim();
+        if (save && v && v !== l.name) mutate(() => { l.name = v; });
+        else { layersSig = ''; refreshLayers(); }
+      };
+      inp.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') done(true);
+        if (e.key === 'Escape') done(false);
+      });
+      inp.addEventListener('blur', () => done(true));
+      name.replaceWith(inp);
+      inp.focus();
+      inp.select();
+    });
+    const row = h('div', {
+      class: `layer${l.id === app.doc.activeLayer ? ' active' : ''}${!l.visible ? ' hidden' : ''}`,
+      onclick: () => { app.doc.activeLayer = l.id; changed(); },
+    },
+    h('button', {
+      class: `icon${l.visible ? '' : ' off'}`, title: l.visible ? 'Hide layer' : 'Show layer',
+      innerHTML: l.visible
+        ? '<svg viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/></svg>'
+        : '<svg viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10zM3 3l14 14" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        mutate(() => { l.visible = !l.visible; });
+        if (!l.visible) { for (const s of selectedShapes()) if (s.layer === l.id) app.sel.delete(s.id); changed(); }
+      },
+    }),
+    h('button', {
+      class: `icon${l.locked ? '' : ' off'}`, title: l.locked ? 'Unlock layer' : 'Lock layer',
+      innerHTML: l.locked
+        ? '<svg viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="1.5" fill="currentColor"/><path d="M7 9V6.5a3 3 0 016 0V9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'
+        : '<svg viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 9V6.5a3 3 0 015.8-1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        mutate(() => { l.locked = !l.locked; });
+        if (l.locked) { for (const s of selectedShapes()) if (s.layer === l.id) app.sel.delete(s.id); changed(); }
+      },
+    }),
+    name,
+    selLayers.has(l.id) ? h('span', { class: 'dot', title: 'Contains selected shapes' }) : null,
+    h('span', { class: 'count' }, String(counts.get(l.id) ?? 0)),
+    );
+    list.append(row);
+  }
+  const al = activeLayer();
+  ($('layer-del') as HTMLButtonElement).disabled = app.doc.layers.length <= 1;
+  ($('layer-del') as HTMLButtonElement).title = `Delete layer “${al.name}” and its shapes`;
+}
+
+function buildLayersPanel() {
+  $('layer-add').onclick = () => addLayer();
+  $('layer-del').onclick = () => {
+    const l = activeLayer();
+    const n = app.doc.shapes.filter((s) => s.layer === l.id).length;
+    if (n && !confirm(`Delete layer “${l.name}” and its ${n} shape${n === 1 ? '' : 's'}?`)) return;
+    deleteLayer(l.id);
+  };
+  $('layer-up').onclick = () => moveLayer(app.doc.activeLayer, 1);
+  $('layer-down').onclick = () => moveLayer(app.doc.activeLayer, -1);
+}
+
+// ---------------------------------------------------------------- status bar
+
+function buildStatus() {
+  const m = $<HTMLInputElement>('measure');
+  m.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (currentTool().applyMeasure(m.value)) {
+        m.value = '';
+        m.classList.remove('bad');
+        $('canvas').focus();
+      } else m.classList.add('bad');
+    } else if (e.key === 'Escape') {
+      m.value = '';
+      m.classList.remove('bad');
+      $('canvas').focus();
+    }
+  });
+  m.addEventListener('input', () => m.classList.remove('bad'));
+
+  for (const [id, key] of [['snap-grid', 'grid'], ['snap-points', 'points'], ['snap-angles', 'angles']] as const) {
+    $(id).onclick = () => { app.snap[key] = !app.snap[key]; changed(); };
+  }
+  $('show-grid').onclick = () => run('toggleGrid');
+  $('zoom-fit').onclick = () => run('zoomFit');
+  onCursorMove((p) => {
+    $('coords').textContent = p ? `X ${formatLen(p.x, u())}   Y ${formatLen(p.y, u())}` : '';
+  });
+}
+
+/** Typing a number while drawing goes straight into the measurement box. */
+export function routeToMeasure(e: KeyboardEvent): boolean {
+  if (!currentTool().measure()) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || !/[0-9.,'"<x+\-/ ]/i.test(e.key)) return false;
+  const m = $<HTMLInputElement>('measure');
+  m.value = e.key === ' ' ? '' : e.key;
+  m.focus();
+  e.preventDefault();
+  return true;
+}
+
+function refreshStatus() {
+  const t = currentTool();
+  const label = t.measure();
+  $('measure-wrap').classList.toggle('disabled', !label);
+  $('measure-label').textContent = label ?? 'Measure';
+  const m = $<HTMLInputElement>('measure');
+  m.disabled = !label;
+  if (!label) m.value = '';
+  m.placeholder = label ? (label === 'Width, height' ? 'e.g. 3600, 2400' : label === 'Length' ? 'e.g. 3600 or 3.6m<90' : label === 'From end' ? 'e.g. 450' : 'e.g. 600') : '';
+  $('hint').textContent = t.hint();
+  $('snap-grid').classList.toggle('on', app.snap.grid);
+  $('snap-points').classList.toggle('on', app.snap.points);
+  $('snap-angles').classList.toggle('on', app.snap.angles);
+  $('show-grid').classList.toggle('on', app.showGrid);
+  const actual = (96 / 25.4) / app.doc.scale;
+  $('zoom').textContent = `${Math.round((app.view.z / actual) * 100)}%`;
+  $('zoom').title = `Zoom relative to printed size at 1:${app.doc.scale}`;
+  $('scale').textContent = `1:${app.doc.scale}`;
+  $('active-layer').textContent = activeLayer().name;
+}
+
+// ---------------------------------------------------------------- title / top bar
+
+let lastTitle = '';
+function refreshTitle() {
+  const dirty = isDirty();
+  const title = `${dirty ? '• ' : ''}${app.fileName} — SDraw`;
+  if (title !== lastTitle) {
+    lastTitle = title;
+    document.title = title;
+    desktop?.setState({ title, dirty, path: app.filePath });
+    const name = document.getElementById('doc-name');
+    if (name) name.textContent = `${app.fileName}${dirty ? ' •' : ''}`;
+  }
+}
+
+function buildTopbar() {
+  const bar = $('topbar');
+  if (isDesktop) { bar.remove(); return; }
+  const btn = (label: string, cmd: string, title: string) => h('button', { onclick: () => run(cmd), title }, label);
+  bar.append(
+    h('strong', { class: 'brand' }, 'SDraw'),
+    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
+    h('span', { class: 'sep' }),
+    btn('Undo', 'undo', `Undo (${MOD}Z)`), btn('Redo', 'redo', `Redo (${MOD}⇧Z)`),
+    h('span', { id: 'doc-name' }),
+  );
+}
+
+export function initUI() {
+  buildTopbar();
+  buildToolbar();
+  buildLayersPanel();
+  buildStatus();
+  let queued = false;
+  onChange(() => {
+    // Batch to one refresh per frame; lets focus settle when tabbing between fields.
+    refreshToolbar();
+    refreshStatus();
+    refreshTitle();
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      refreshProps();
+      refreshLayers();
+    });
+  });
+}

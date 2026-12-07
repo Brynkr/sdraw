@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; script-src 'self'" />
+    <title>SDraw</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar"></header>
+      <div id="main">
+        <nav id="toolbar" aria-label="Tools"></nav>
+        <div id="stage"><canvas id="canvas" tabindex="0" aria-label="Drawing canvas"></canvas></div>
+        <aside id="sidebar">
+          <div id="props"></div>
+          <div id="layers">
+            <div class="section-head">
+              <h3>Layers</h3>
+              <div class="mini-buttons">
+                <button id="layer-up" title="Move layer up">▲</button>
+                <button id="layer-down" title="Move layer down">▼</button>
+                <button id="layer-add" title="New layer">＋</button>
+                <button id="layer-del" title="Delete layer">－</button>
+              </div>
+            </div>
+            <div id="layer-list"></div>
+            <p class="note">New shapes go on the highlighted layer.</p>
+          </div>
+        </aside>
+      </div>
+      <footer id="status">
+        <label id="measure-wrap" class="disabled"><span id="measure-label">Measure</span><input id="measure" type="text" spellcheck="false" autocomplete="off" disabled /></label>
+        <span id="hint"></span>
+        <span class="spacer"></span>
+        <span id="coords"></span>
+        <span class="group">
+          <button id="snap-grid" class="toggle" title="Snap to grid">Grid snap</button>
+          <button id="snap-points" class="toggle" title="Snap to points and alignment">Points</button>
+          <button id="snap-angles" class="toggle" title="Snap to 15° angles (hold Shift for 45°, Alt to disable all snapping)">Angles</button>
+          <button id="show-grid" class="toggle" title="Show grid">Show grid</button>
+        </span>
+        <span class="group">
+          <span id="active-layer" title="Active layer"></span>
+          <span id="scale" title="Drawing scale"></span>
+          <button id="zoom-fit" title="Zoom to fit"><span id="zoom"></span></button>
+        </span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

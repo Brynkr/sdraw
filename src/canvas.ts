@@ -1,0 +1,384 @@
+// The drawing canvas: painting (grid, document, overlays) and pointer/zoom input.
+
+import { Pt, add, mul, norm, sub } from './geom';
+import { Shape, handles, dimGeometry, textBox, isEditable } from './model';
+import { app, onRedraw, redraw, docBounds, changed } from './app';
+import { renderDoc, drawShape, dimParts, openingParts, RenderOpts } from './render';
+import { effectiveGrid, SnapResult } from './snap';
+import { currentTool, Overlay, PEvent, editingId } from './tools';
+
+const ACCENT = '#0a84ff';
+let canvas: HTMLCanvasElement;
+let ctx: CanvasRenderingContext2D;
+let W = 0, H = 0, dpr = 1;
+let spaceDown = false;
+let cursorListener: ((p: Pt | null) => void) | null = null;
+
+export const setSpaceDown = (v: boolean) => {
+  spaceDown = v;
+  updateCursor();
+};
+export const onCursorMove = (f: (p: Pt | null) => void) => { cursorListener = f; };
+
+export const toScreen = (p: Pt): Pt => ({ x: p.x * app.view.z + app.view.tx, y: p.y * app.view.z + app.view.ty });
+export const toModel = (s: Pt): Pt => ({ x: (s.x - app.view.tx) / app.view.z, y: (s.y - app.view.ty) / app.view.z });
+
+export function zoomAt(s: Pt, factor: number) {
+  const v = app.view;
+  const z = Math.min(50, Math.max(0.002, v.z * factor));
+  v.tx = s.x - ((s.x - v.tx) * z) / v.z;
+  v.ty = s.y - ((s.y - v.ty) * z) / v.z;
+  v.z = z;
+  changed();
+}
+export const zoomBy = (factor: number) => zoomAt({ x: W / 2, y: H / 2 }, factor);
+
+export function zoomToFit(onlySelected = false) {
+  const b = docBounds(onlySelected) ?? (onlySelected ? null : { x0: 0, y0: 0, x1: 10000, y1: 7000 });
+  if (!b || !W || !H) return;
+  const pad = 48;
+  const bw = Math.max(b.x1 - b.x0, 100), bh = Math.max(b.y1 - b.y0, 100);
+  const z = Math.min((W - pad * 2) / bw, (H - pad * 2) / bh, 5);
+  app.view.z = z;
+  app.view.tx = W / 2 - ((b.x0 + b.x1) / 2) * z;
+  app.view.ty = H / 2 - ((b.y0 + b.y1) / 2) * z;
+  changed();
+}
+
+/** Zoom so the drawing is shown at true paper size (1:scale) on a ~96 dpi screen. */
+export function zoomActualSize() {
+  zoomAt({ x: W / 2, y: H / 2 }, ((96 / 25.4) / app.doc.scale) / app.view.z);
+}
+
+function updateCursor() {
+  if (!canvas) return;
+  canvas.style.cursor = panning ? 'grabbing' : spaceDown || app.tool === 'pan' ? 'grab' : currentTool().cursor;
+}
+
+// ---------------------------------------------------------------- painting
+
+function paint() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  if (app.showGrid) drawGrid();
+  const opts: RenderOpts = { z: app.view.z * dpr, tx: app.view.tx * dpr, ty: app.view.ty * dpr, minPx: dpr };
+  if (editingId) opts.skip = new Set([editingId]);
+  renderDoc(ctx, app.doc, opts);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const ov = makeOverlay();
+  for (const s of app.doc.shapes) {
+    if (!app.sel.has(s.id)) continue;
+    ov.highlight(s, ACCENT);
+  }
+  if (app.sel.size <= 4) {
+    for (const s of app.doc.shapes) {
+      if (!app.sel.has(s.id) || !isEditable(app.doc, s)) continue;
+      for (const h of handles(s, app.doc)) ov.handle(h.p);
+    }
+  }
+  currentTool().draw(ov);
+  updateCursor();
+}
+
+function drawGrid() {
+  const { z, tx, ty } = app.view;
+  const g = effectiveGrid(z);
+  const majorEvery = app.doc.gridMajor > 1 ? app.doc.gridMajor : 10;
+  const x0 = Math.floor(-tx / z / g), x1 = Math.ceil((W - tx) / z / g);
+  const y0 = Math.floor(-ty / z / g), y1 = Math.ceil((H - ty) / z / g);
+  const isMajor = (i: number) => Math.round((i * g) / app.doc.grid) % majorEvery === 0 && g < app.doc.grid * majorEvery;
+  ctx.lineWidth = 1;
+  for (const major of [false, true]) {
+    ctx.strokeStyle = major ? '#dde3ea' : '#f0f2f5';
+    ctx.beginPath();
+    for (let i = x0; i <= x1; i++) {
+      if (isMajor(i) !== major) continue;
+      const x = Math.round(i * g * z + tx) + 0.5;
+      ctx.moveTo(x, 0); ctx.lineTo(x, H);
+    }
+    for (let i = y0; i <= y1; i++) {
+      if (isMajor(i) !== major) continue;
+      const y = Math.round(i * g * z + ty) + 0.5;
+      ctx.moveTo(0, y); ctx.lineTo(W, y);
+    }
+    ctx.stroke();
+  }
+  // Origin cross.
+  ctx.strokeStyle = '#c3ccd6';
+  ctx.beginPath();
+  ctx.moveTo(tx - 8, ty + 0.5); ctx.lineTo(tx + 8, ty + 0.5);
+  ctx.moveTo(tx + 0.5, ty - 8); ctx.lineTo(tx + 0.5, ty + 8);
+  ctx.stroke();
+}
+
+function makeOverlay(): Overlay {
+  const S = toScreen;
+  const o: Overlay = {
+    z: app.view.z,
+    shape(s: Shape, gap = false) {
+      ctx.save();
+      ctx.globalAlpha = gap ? 1 : 0.75;
+      ctx.setTransform(app.view.z * dpr, 0, 0, app.view.z * dpr, app.view.tx * dpr, app.view.ty * dpr);
+      drawShape(ctx, app.doc, s, { z: app.view.z * dpr, tx: 0, ty: 0, minPx: dpr, previewGap: gap });
+      ctx.restore();
+    },
+    line(a, b, color, dash = [], w = 1) {
+      const p = S(a), q = S(b);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+      ctx.restore();
+    },
+    marker(r: SnapResult) {
+      for (const [a, b] of r.guides) o.line(a, b, 'rgba(214,51,132,0.7)', [3, 4]);
+      const p = S(r.p);
+      ctx.save();
+      ctx.strokeStyle = r.ref || r.kind === 'intersection' ? '#d63384' : ACCENT;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const k = 5;
+      switch (r.kind) {
+        case 'end': case 'corner': case 'origin':
+          ctx.rect(p.x - k, p.y - k, 2 * k, 2 * k); break;
+        case 'mid':
+          ctx.moveTo(p.x, p.y - k - 1); ctx.lineTo(p.x + k + 1, p.y + k); ctx.lineTo(p.x - k - 1, p.y + k); ctx.closePath(); break;
+        case 'center':
+          ctx.arc(p.x, p.y, k, 0, Math.PI * 2); break;
+        case 'quad':
+          ctx.moveTo(p.x, p.y - k - 1); ctx.lineTo(p.x + k + 1, p.y); ctx.lineTo(p.x, p.y + k + 1); ctx.lineTo(p.x - k - 1, p.y); ctx.closePath(); break;
+        case 'intersection':
+          ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y + k); ctx.moveTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k); break;
+        default:
+          ctx.moveTo(p.x - 4, p.y); ctx.lineTo(p.x + 4, p.y); ctx.moveTo(p.x, p.y - 4); ctx.lineTo(p.x, p.y + 4);
+      }
+      if (r.kind !== 'intersection' && r.kind !== 'grid' && r.kind !== 'none' && r.kind !== 'angle' && r.kind !== 'align') ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      if (r.label) tag(p.x + 10, p.y - 26, r.label, '#d63384');
+    },
+    label(at, text) {
+      const p = S(at);
+      tag(p.x + 14, p.y + 12, text, '#1d1d1f');
+    },
+    box(a, b, crossing) {
+      const p = S(a), q = S(b);
+      ctx.save();
+      ctx.fillStyle = crossing ? 'rgba(48,180,90,0.08)' : 'rgba(10,132,255,0.08)';
+      ctx.strokeStyle = crossing ? '#30b45a' : ACCENT;
+      ctx.setLineDash(crossing ? [5, 4] : []);
+      ctx.fillRect(p.x, p.y, q.x - p.x, q.y - p.y);
+      ctx.strokeRect(p.x + 0.5, p.y + 0.5, q.x - p.x, q.y - p.y);
+      ctx.restore();
+    },
+    handle(at) {
+      const p = S(at);
+      ctx.save();
+      ctx.fillStyle = '#fff';
+      ctx.strokeStyle = ACCENT;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+      ctx.strokeRect(p.x - 4, p.y - 4, 8, 8);
+      ctx.restore();
+    },
+    highlight(s, color) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      outline(s);
+      ctx.stroke();
+      ctx.restore();
+    },
+  };
+  return o;
+}
+
+/** Trace a shape's outline in screen space (for selection/hover highlight). */
+function outline(s: Shape) {
+  const S = toScreen;
+  const seg = (a: Pt, b: Pt) => { const p = S(a), q = S(b); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); };
+  switch (s.type) {
+    case 'line': seg(s.a, s.b); break;
+    case 'wall': {
+      const d = norm(sub(s.b, s.a));
+      const n = mul({ x: -d.y, y: d.x }, s.thickness / 2);
+      const e = mul(d, s.thickness / 2);
+      const c = [add(sub(s.a, e), n), add(add(s.b, e), n), sub(add(s.b, e), n), sub(sub(s.a, e), n)].map(S);
+      ctx.moveTo(c[0].x, c[0].y);
+      for (const p of c.slice(1)) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+      break;
+    }
+    case 'rect': { const p = S({ x: s.x, y: s.y }); ctx.rect(p.x, p.y, s.w * app.view.z, s.h * app.view.z); break; }
+    case 'ellipse': {
+      const c = S({ x: s.cx, y: s.cy });
+      ctx.ellipse(c.x, c.y, Math.max(s.rx * app.view.z, 0.5), Math.max(s.ry * app.view.z, 0.5), 0, 0, Math.PI * 2);
+      break;
+    }
+    case 'poly': {
+      if (!s.pts.length) break;
+      const p0 = S(s.pts[0]);
+      ctx.moveTo(p0.x, p0.y);
+      for (const q of s.pts.slice(1)) { const p = S(q); ctx.lineTo(p.x, p.y); }
+      if (s.closed) ctx.closePath();
+      break;
+    }
+    case 'text': {
+      const b = textBox(s, app.doc);
+      const p = S({ x: b.x0, y: b.y0 }), q = S({ x: b.x1, y: b.y1 });
+      ctx.rect(p.x - 2, p.y - 2, q.x - p.x + 4, q.y - p.y + 4);
+      break;
+    }
+    case 'opening': {
+      const p = openingParts(app.doc, s);
+      if (!p) break;
+      const g = p.gap.map(S);
+      ctx.moveTo(g[0].x, g[0].y);
+      for (const q of g.slice(1)) ctx.lineTo(q.x, q.y);
+      ctx.closePath();
+      for (const a of p.arcs) {
+        const c = S({ x: a.cx, y: a.cy });
+        const t = S({ x: a.x0, y: a.y0 });
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(t.x, t.y);
+        ctx.arc(c.x, c.y, a.r * app.view.z, a.a0, a.a1, a.ccw);
+        ctx.closePath();
+      }
+      break;
+    }
+    case 'dim': {
+      for (const [x0, y0, x1, y1] of dimParts(app.doc, s).lines) seg({ x: x0, y: y0 }, { x: x1, y: y1 });
+      const g = dimGeometry(app.doc, s);
+      seg(g.a2, g.b2);
+      break;
+    }
+  }
+}
+
+function tag(x: number, y: number, text: string, bg: string) {
+  ctx.save();
+  ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const w = ctx.measureText(text).width + 12;
+  const px = Math.min(x, W - w - 4), py = Math.min(y, H - 24);
+  ctx.fillStyle = bg;
+  ctx.globalAlpha = 0.88;
+  ctx.beginPath();
+  ctx.roundRect(px, py, w, 20, 5);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, px + 6, py + 10.5);
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- input
+
+let panning: { s: Pt; tx: number; ty: number } | null = null;
+let lastDown = { t: 0, s: { x: 0, y: 0 }, clicks: 0 };
+
+function pevent(e: PointerEvent | MouseEvent, clicks = 1): PEvent {
+  const r = canvas.getBoundingClientRect();
+  const s = { x: e.clientX - r.left, y: e.clientY - r.top };
+  return { s, p: toModel(s), shift: e.shiftKey, alt: e.altKey, button: e.button, clicks };
+}
+
+/** Rough guess whether a wheel event came from a mouse wheel (zoom) rather than a trackpad (pan). */
+function looksLikeMouseWheel(e: WheelEvent) {
+  if (e.deltaMode !== 0) return true;
+  return e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Math.abs(e.deltaY) % 1 === 0;
+}
+
+export function initCanvas() {
+  canvas = document.getElementById('canvas') as HTMLCanvasElement;
+  ctx = canvas.getContext('2d')!;
+  const stage = document.getElementById('stage')!;
+
+  const resize = () => {
+    const r = stage.getBoundingClientRect();
+    const firstSize = !W;
+    W = r.width; H = r.height; dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${H}px`;
+    if (firstSize && W) zoomToFit();
+    redraw();
+  };
+  new ResizeObserver(resize).observe(stage);
+  // Moving a window between monitors with different scaling changes devicePixelRatio.
+  const watchDpr = () => {
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => { resize(); watchDpr(); }, { once: true });
+  };
+  watchDpr();
+  onRedraw(paint);
+
+  canvas.addEventListener('pointerdown', (e) => {
+    // Stops the browser's own mousedown focus handling, which would steal focus
+    // back from the in-place text editor a tool may open below.
+    e.preventDefault();
+    canvas.focus();
+    canvas.setPointerCapture(e.pointerId);
+    const ev = pevent(e);
+    if (e.button === 1 || (e.button === 0 && (spaceDown || app.tool === 'pan'))) {
+      e.preventDefault();
+      panning = { s: ev.s, tx: app.view.tx, ty: app.view.ty };
+      updateCursor();
+      return;
+    }
+    const now = performance.now();
+    const again = now - lastDown.t < 450 && Math.hypot(ev.s.x - lastDown.s.x, ev.s.y - lastDown.s.y) < 6;
+    lastDown = { t: now, s: ev.s, clicks: again ? lastDown.clicks + 1 : 1 };
+    ev.clicks = lastDown.clicks;
+    currentTool().down(ev);
+    redraw();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const ev = pevent(e);
+    cursorListener?.(ev.p);
+    if (panning) {
+      app.view.tx = panning.tx + ev.s.x - panning.s.x;
+      app.view.ty = panning.ty + ev.s.y - panning.s.y;
+      redraw();
+      return;
+    }
+    currentTool().move(ev);
+  });
+  const end = (e: PointerEvent) => {
+    if (panning) {
+      panning = null;
+      updateCursor();
+      changed();
+      return;
+    }
+    currentTool().up(pevent(e));
+    redraw();
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', () => cursorListener?.(null));
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('auxclick', (e) => e.preventDefault());
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const ev = pevent(e);
+    if (e.ctrlKey || e.metaKey || looksLikeMouseWheel(e)) {
+      // Pinch gestures arrive as ctrl+wheel with small deltas; mouse wheels with large ones.
+      const dy = Math.max(-60, Math.min(60, e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY));
+      zoomAt(ev.s, Math.exp(-dy * (e.ctrlKey && !looksLikeMouseWheel(e) ? 0.012 : 0.004)));
+    } else {
+      app.view.tx -= e.deltaX;
+      app.view.ty -= e.deltaY;
+      redraw();
+    }
+    currentTool().move(pevent(e));
+  }, { passive: false });
+}
