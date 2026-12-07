@@ -122,3 +122,4 @@ input.bad { border-color: var(--danger) !important; background: #fff4f4 !importa
 .mat-row span { flex: 1; }
 .mat-row em { font-style: normal; color: var(--muted); font-size: 11px; }
 details.section > summary { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 8px; font-weight: 600; cursor: pointer; }
+.view3d-bar select { border: 1px solid rgba(0,0,0,.12); background: rgba(255,255,255,.9); border-radius: 6px; padding: 2px 6px; font-size: 12px; }
