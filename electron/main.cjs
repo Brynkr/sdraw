@@ -50,7 +50,7 @@ if (smoke) {
 }
 
 function fileFromArgv(argv) {
-  return argv.slice(1).find((a) => /\.sdraw$/i.test(a) && !a.startsWith('-')) ?? null;
+  return argv.slice(1).find((a) => /\.(sdraw|house\.json)$/i.test(a) && !a.startsWith('-')) ?? null;
 }
 
 // macOS delivers files via an event rather than argv.
@@ -81,9 +81,13 @@ function buildMenu() {
       submenu: [
         item('New', 'new', 'CmdOrCtrl+N'),
         item('Open…', 'open', 'CmdOrCtrl+O'),
+        {
+          label: 'Open Sample House',
+          submenu: [item('Bungalow', 'sample:bungalow'), item('Two-storey family house', 'sample:family-house')],
+        },
         { type: 'separator' },
         item('Save', 'save', 'CmdOrCtrl+S'),
-        item('Save As…', 'saveAs', 'CmdOrCtrl+Shift+S'),
+        item('Save As… (SDraw or HouseRotator)', 'saveAs', 'CmdOrCtrl+Shift+S'),
         { type: 'separator' },
         item('Export as SVG…', 'exportSvg', 'CmdOrCtrl+E'),
         item('Export as PNG…', 'exportPng', 'CmdOrCtrl+Shift+E'),
@@ -257,7 +261,11 @@ ipcMain.handle('open-file', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: 'Open drawing',
     properties: ['openFile'],
-    filters: [{ name: 'SDraw drawing', extensions: ['sdraw'] }, { name: 'All files', extensions: ['*'] }],
+    filters: [
+      { name: 'Drawings and HouseRotator projects', extensions: ['sdraw', 'json'] },
+      { name: 'SDraw drawing', extensions: ['sdraw'] }, { name: 'HouseRotator project', extensions: ['json'] },
+      { name: 'All files', extensions: ['*'] },
+    ],
   });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
@@ -295,6 +303,17 @@ ipcMain.handle('save-file-as', async (_e, defaultName, data, filters) => {
   if (ext && path.extname(p).toLowerCase() !== `.${ext}`) p += `.${ext}`;
   await writeFileSafely(p, data);
   if (ext === 'sdraw') app.addRecentDocument(p);
+  return { path: p, name: nameOf(p) };
+});
+
+ipcMain.handle('choose-save-path', async (_e, defaultName, filters) => {
+  const r = await dialog.showSaveDialog(win, {
+    defaultPath: docState.path ? path.join(path.dirname(docState.path), defaultName) : defaultName,
+    filters,
+  });
+  if (r.canceled || !r.filePath) return null;
+  // No extension typed: it's a drawing. (Name it .house.json to save a HouseRotator project.)
+  const p = path.extname(r.filePath) ? r.filePath : `${r.filePath}.sdraw`;
   return { path: p, name: nameOf(p) };
 });
 

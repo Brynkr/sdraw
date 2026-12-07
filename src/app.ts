@@ -28,6 +28,8 @@ export const app = {
   view3d: 'off' as 'off' | 'split' | 'only',
   filePath: null as string | null,
   fileName: 'Untitled',
+  /** Format of the open file: Save writes it back the same way. */
+  fileFormat: 'sdraw' as 'sdraw' | 'house',
   savedSnapshot: '',
   hint: '',
 };
@@ -154,6 +156,7 @@ export function setUnitDefaults(units: Units) {
 
 export function newDocument(units: Units = app.doc.units) {
   loadDoc(newDoc(units), null, 'Untitled');
+  app.fileFormat = 'sdraw';
 }
 
 // ---------- shapes & selection ----------

@@ -5,12 +5,35 @@ import {
   isDirty, markSaved, loadDoc, newDocument, changed, ToolName,
 } from './app';
 import { validateDoc } from './model';
+import { validateProject } from './hr/core/validate';
+import { toHouseProject, fromHouseProject } from './house3d/adapter';
 import { toSVG, toPNG } from './export';
 import { zoomBy, zoomToFit, zoomActualSize } from './canvas';
 import { setTool, closeTextEditor } from './tools';
 import { desktop, openFile, saveFile, exportFile, askUnsaved, showError } from './platform';
 
-const baseName = () => app.fileName.replace(/\.sdraw$/i, '') || 'Untitled';
+const baseName = () => app.fileName.replace(/\.(sdraw|house\.json|json)$/i, '') || 'Untitled';
+
+const SDRAW_FILTER = { name: 'SDraw drawing', extensions: ['sdraw'] };
+const HOUSE_FILTER = { name: 'HouseRotator project', extensions: ['json'] };
+
+/** Shapes a HouseRotator project can't hold (it only has walls, doors/windows and rooms). */
+function sdrawOnlyCount() {
+  return app.doc.shapes.filter((s) => s.type !== 'wall' && s.type !== 'opening' && s.type !== 'room').length;
+}
+
+function serialise(format: 'sdraw' | 'house'): string {
+  if (format === 'sdraw') return JSON.stringify(app.doc, null, 1);
+  return JSON.stringify(toHouseProject(app.doc, baseName()).project, null, 2);
+}
+
+/** HouseRotator files keep walls, openings and rooms only: say what would be lost. */
+function okToLoseExtras(): boolean {
+  const n = sdrawOnlyCount();
+  return !n || confirm(
+    `A HouseRotator project only keeps walls, doors, windows and rooms. ${n} other shape${n === 1 ? '' : 's'} ` +
+    '(dimensions, text, lines…) and the layers will not be saved in it.\n\nSave anyway? (Cancel lets you save an .sdraw file instead.)');
+}
 
 /** Make sure unsaved work is dealt with. Returns false if the user cancelled. */
 async function confirmDiscard(): Promise<boolean> {
@@ -25,9 +48,29 @@ async function confirmDiscard(): Promise<boolean> {
 export async function save(as: boolean): Promise<boolean> {
   closeTextEditor(true);
   try {
-    const data = JSON.stringify(app.doc, null, 1);
-    const res = await saveFile(as ? null : app.filePath, `${baseName()}.sdraw`, data);
+    // Plain Save of a .house.json keeps that format, unless the user would rather not lose content.
+    if (!as && app.filePath && app.fileFormat === 'house') {
+      if (!okToLoseExtras()) return save(true);
+      const res = await saveFile(app.filePath, app.fileName, serialise('house'));
+      if (!res) return false;
+      markSaved(res.path, res.name);
+      return true;
+    }
+    if (desktop) {
+      const target = as || !app.filePath
+        ? await desktop.chooseSavePath(`${baseName()}.sdraw`, [SDRAW_FILTER, HOUSE_FILTER])
+        : { path: app.filePath, name: app.fileName };
+      if (!target) return false;
+      const format = /\.json$/i.test(target.path) ? 'house' : 'sdraw';
+      if (format === 'house' && !okToLoseExtras()) return save(true);
+      const res = await desktop.saveFile(target.path, serialise(format));
+      app.fileFormat = format;
+      markSaved(res.path, res.name);
+      return true;
+    }
+    const res = await saveFile(null, `${baseName()}.sdraw`, serialise('sdraw'));
     if (!res) return false;
+    app.fileFormat = 'sdraw';
     markSaved(res.path, res.name);
     return true;
   } catch (e) {
@@ -38,7 +81,19 @@ export async function save(as: boolean): Promise<boolean> {
 
 export function openData(data: string, path: string | null, name: string) {
   try {
-    loadDoc(validateDoc(JSON.parse(data)), path, name);
+    const raw = JSON.parse(data);
+    if (raw && raw.app === 'sdraw') {
+      loadDoc(validateDoc(raw), path, name);
+      app.fileFormat = 'sdraw';
+    } else if (raw && Array.isArray(raw.levels)) {
+      // A HouseRotator project: checked with HouseRotator's own loader, then converted.
+      const { project, warnings } = validateProject(raw);
+      loadDoc(fromHouseProject(project), path, name);
+      app.fileFormat = 'house';
+      if (warnings.length) showError(`Opened “${name}” with some problems fixed:\n• ${warnings.slice(0, 8).join('\n• ')}`);
+    } else {
+      throw new Error('This is not an SDraw drawing or a HouseRotator project.');
+    }
     zoomToFit();
   } catch (e) {
     showError(`Could not open “${name}”: ${(e as Error).message}`);
@@ -59,6 +114,17 @@ async function open() {
   if (!(await confirmDiscard())) return;
   const f = await openFile();
   if (f) openData(f.data, f.path, f.name);
+}
+
+/** Open one of HouseRotator's sample houses as a new, unsaved drawing. */
+async function openSample(id: string) {
+  if (!(await confirmDiscard())) return;
+  const { listSamples } = await import('./hr/core/samples');
+  const sample = listSamples().find((x) => x.id === id);
+  if (!sample) return;
+  loadDoc(fromHouseProject(sample.load()), null, `${sample.name}.sdraw`);
+  app.fileFormat = 'sdraw';
+  zoomToFit();
 }
 
 async function exportAs(kind: 'svg' | 'png') {
@@ -92,7 +158,6 @@ export async function setView3d(mode: 'off' | 'split' | 'only') {
 
 async function exportHouse() {
   closeTextEditor(true);
-  const { toHouseProject } = await import('./house3d/adapter');
   const { project } = toHouseProject(app.doc, baseName());
   await exportFile(`${baseName()}.house.json`, JSON.stringify(project, null, 2),
     { name: 'HouseRotator project', extensions: ['json'] }, 'application/json');
@@ -101,7 +166,7 @@ async function exportHouse() {
 async function exportGlb() {
   closeTextEditor(true);
   try {
-    const [{ toHouseProject }, { houseToGLB }] = await Promise.all([import('./house3d/adapter'), import('./house3d/viewer')]);
+    const { houseToGLB } = await import('./house3d/viewer');
     const { project, plainOpenings } = toHouseProject(app.doc, baseName());
     const glb = await houseToGLB(project, { showRoof: true, plainOpenings });
     await exportFile(`${baseName()}.glb`, new Uint8Array(glb), { name: '3D model (glTF binary)', extensions: ['glb'] }, 'model/gltf-binary');
@@ -127,6 +192,7 @@ function editCmd(cmd: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll', 
 
 export async function run(cmd: string) {
   if (cmd.startsWith('tool:')) return setTool(cmd.slice(5) as ToolName);
+  if (cmd.startsWith('sample:')) return openSample(cmd.slice(7));
   switch (cmd) {
     case 'new': if (await confirmDiscard()) { newDocument(); zoomToFit(); } return;
     case 'open': return open();

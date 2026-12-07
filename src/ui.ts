@@ -670,7 +670,11 @@ function buildTopbar() {
   const btn = (label: string, cmd: string, title: string) => h('button', { onclick: () => run(cmd), title }, label);
   bar.append(
     h('strong', { class: 'brand' }, 'SDraw'),
-    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open an .sdraw drawing or HouseRotator .house.json (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    h('select', {
+      title: 'Open one of the sample houses',
+      onchange: (e: Event) => { const el = e.target as HTMLSelectElement; if (el.value) run(`sample:${el.value}`); el.value = ''; },
+    }, h('option', { value: '' }, 'Samples…'), h('option', { value: 'bungalow' }, 'Bungalow'), h('option', { value: 'family-house' }, 'Family house')),
     btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
     btn('Export .house.json', 'exportHouse', 'Export for HouseRotator'), btn('Export GLB', 'exportGlb', 'Export 3D model (GLB)'),
     h('span', { class: 'sep' }),

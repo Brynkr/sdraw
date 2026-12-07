@@ -9,6 +9,8 @@ interface DesktopApi {
   readFile(path: string): Promise<{ path: string; name: string; data: string }>;
   saveFile(path: string, data: string): Promise<{ path: string; name: string }>;
   saveFileAs(defaultName: string, data: string | Uint8Array, filters: FileFilter[]): Promise<{ path: string; name: string } | null>;
+  /** Ask where to save (nothing is written). */
+  chooseSavePath(defaultName: string, filters: FileFilter[]): Promise<{ path: string; name: string } | null>;
   askUnsaved(name: string): Promise<'save' | 'discard' | 'cancel'>;
   showError(message: string): Promise<void>;
   setState(state: { title: string; dirty: boolean; path: string | null }): void;
@@ -34,7 +36,7 @@ export async function openFile(): Promise<{ path: string | null; name: string; d
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.sdraw,application/json';
+    input.accept = '.sdraw,.json,application/json';
     input.onchange = async () => {
       const f = input.files?.[0];
       resolve(f ? { path: null, name: f.name, data: await f.text() } : null);
