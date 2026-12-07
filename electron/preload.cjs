@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('sdraw', {
   readFile: (path) => ipcRenderer.invoke('read-file', path),
   saveFile: (path, data) => ipcRenderer.invoke('save-file', path, data),
   saveFileAs: (defaultName, data, filters) => ipcRenderer.invoke('save-file-as', defaultName, data, filters),
+  openBinary: (title, filters) => ipcRenderer.invoke('open-binary', title, filters),
   chooseSavePath: (defaultName, filters) => ipcRenderer.invoke('choose-save-path', defaultName, filters),
   askUnsaved: (name) => ipcRenderer.invoke('ask-unsaved', name),
   showError: (message) => ipcRenderer.invoke('show-error', message),

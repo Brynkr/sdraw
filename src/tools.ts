@@ -11,6 +11,7 @@ import { app, ToolName, ShapeInit, addShape, mutate, begin, commit, cancel as ca
 import { snap, SnapResult, effectiveGrid } from './snap';
 import { formatLen, parseLen } from './units';
 import { boxContains, boxIntersects } from './geom';
+import { toast } from './dialog';
 
 type WallEnd = { id: string; key: 'a' | 'b' };
 
@@ -903,6 +904,71 @@ class SelectTool implements Tool {
   }
 }
 
+// ---------------------------------------------------------------- underlay calibration
+
+let calibratingId: string | null = null;
+
+/** Set an underlay's scale: the user clicks two points a known distance apart and types it. */
+export function startCalibration(underlayId: string) {
+  calibratingId = underlayId;
+  setTool('calibrate');
+}
+
+class CalibrateTool implements Tool {
+  name: ToolName = 'calibrate';
+  cursor = 'crosshair';
+  p1: Pt | null = null;
+  p2: Pt | null = null;
+  cur: Pt | null = null;
+  down(e: PEvent) {
+    if (e.button !== 0) return;
+    if (!this.p1) this.p1 = e.p;
+    else if (!this.p2 && dist(e.p, this.p1) > 1e-6) this.p2 = e.p;
+    changed();
+  }
+  move(e: PEvent) { this.cur = e.p; redraw(); }
+  up() {}
+  key() { return false; }
+  cancel() {
+    const had = !!this.p1;
+    this.p1 = this.p2 = null;
+    changed();
+    return had;
+  }
+  draw(o: Overlay) {
+    const a = this.p1, b = this.p2 ?? this.cur;
+    if (a) o.handle(a);
+    if (a && b) {
+      o.line(a, b, '#d63384', [], 2);
+      if (this.p2) o.handle(this.p2);
+      o.label(b, `${fmt(dist(a, b))} at the current scale`);
+    }
+  }
+  measure() { return this.p2 ? 'Real distance' : null; }
+  applyMeasure(text: string) {
+    const real = parseLen(text, app.doc.units);
+    const u = app.doc.underlays.find((x) => x.id === calibratingId);
+    if (!u || !this.p1 || !this.p2 || !real || real <= 0) return false;
+    const k = real / dist(this.p1, this.p2);
+    const p1 = this.p1;
+    // Scale about the first point so it stays where it is.
+    mutate(() => {
+      u.mmPerPixel *= k;
+      u.x = p1.x + (u.x - p1.x) * k;
+      u.y = p1.y + (u.y - p1.y) * k;
+    });
+    this.p1 = this.p2 = null;
+    setTool('select');
+    toast(`Scale set: ${fmt(real)} between the two points. Trace over it with the Wall tool.`);
+    return true;
+  }
+  hint() {
+    if (!this.p1) return 'Set the underlay scale: click the first of two points a known distance apart (e.g. the ends of a dimension).';
+    if (!this.p2) return 'Click the second point.';
+    return 'Type the real distance between the two points and press Enter (e.g. 3600 or 3.6m).';
+  }
+}
+
 class PanTool implements Tool {
   name: ToolName = 'pan';
   cursor = 'grab';
@@ -929,6 +995,7 @@ export const tools: Record<ToolName, Tool> = {
   dim: new DimTool(),
   door: new OpeningTool('door', 'door'),
   window: new OpeningTool('window', 'window'),
+  calibrate: new CalibrateTool(),
   pan: new PanTool(),
 };
 

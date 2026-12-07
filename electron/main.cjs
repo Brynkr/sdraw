@@ -85,6 +85,14 @@ function buildMenu() {
           label: 'Open Sample House',
           submenu: [item('Bungalow', 'sample:bungalow'), item('Two-storey family house', 'sample:family-house')],
         },
+        {
+          label: 'Import',
+          submenu: [
+            item('Plans from PDF (auto-detect)…', 'importPdf', 'CmdOrCtrl+I'),
+            item('Image or PDF Page to Trace…', 'importImage'),
+            item('DXF Drawing…', 'importDxf'),
+          ],
+        },
         { type: 'separator' },
         item('Save', 'save', 'CmdOrCtrl+S'),
         item('Save As… (SDraw or HouseRotator)', 'saveAs', 'CmdOrCtrl+Shift+S'),
@@ -223,6 +231,19 @@ function createWindow() {
                 view3d: !!c3, webgl: !!(c3 && (c3.getContext('webgl2') || c3.getContext('webgl'))) });
           }, 2000);
         }, 500))`).catch((err) => ({ error: String(err) }));
+      // SDRAW_SMOKE_PDF=<file>: also drop that PDF on the window and report what the import dialog says.
+      if (process.env.SDRAW_SMOKE_PDF && !report.error) {
+        const b64 = (await fs.readFile(process.env.SDRAW_SMOKE_PDF)).toString('base64');
+        report.pdf = await win.webContents.executeJavaScript(`(async () => {
+          const bytes = Uint8Array.from(atob('${b64}'), (c) => c.charCodeAt(0));
+          const dt = new DataTransfer();
+          dt.items.add(new File([bytes], 'smoke.pdf', { type: 'application/pdf' }));
+          window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true }));
+          await new Promise((r) => setTimeout(r, 6000));
+          const d = document.querySelector('dialog.modal');
+          return d ? d.innerText.replace(/\\s+/g, ' ').slice(0, 300) : 'no dialog';
+        })()`).catch((err) => 'error: ' + err);
+      }
       console.log('SMOKE', JSON.stringify(report));
       app.exit(report.error ? 1 : 0);
     });
@@ -271,6 +292,13 @@ ipcMain.handle('open-file', async () => {
   const p = r.filePaths[0];
   app.addRecentDocument(p);
   return { path: p, name: nameOf(p), data: await fs.readFile(p, 'utf8') };
+});
+
+ipcMain.handle('open-binary', async (_e, title, filters) => {
+  const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters: [...filters, { name: 'All files', extensions: ['*'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = r.filePaths[0];
+  return { path: p, name: nameOf(p), data: await fs.readFile(p) };
 });
 
 ipcMain.handle('read-file', async (_e, p) => {

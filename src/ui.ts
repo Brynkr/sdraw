@@ -6,7 +6,7 @@ import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyA
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
 import { Units, UNIT_LABEL, formatLen, formatField, parseLen, defaultGrid, isImperial } from './units';
 import { dist, angleDeg, dirFromDeg, add, mul } from './geom';
-import { currentTool, setTool } from './tools';
+import { currentTool, setTool, startCalibration } from './tools';
 import { run } from './commands';
 import { onCursorMove } from './canvas';
 import { desktop, isDesktop, MOD } from './platform';
@@ -41,6 +41,7 @@ const ICONS: Record<ToolName, string> = {
   dim: '<path d="M3 7v8M17 7v8M3 11h14M2 13l2-4M16 13l2-4" fill="none" stroke-width="1.4"/>',
   door: '<path d="M4 16h3M13 16h3M7 16V5" fill="none" stroke-width="1.6"/><path d="M7 5a11 11 0 0111 11" fill="none" stroke-width="1"/>',
   window: '<path d="M2 8h4M14 8h4M2 12h4M14 12h4M6 7v6M14 7v6M6 9.3h8M6 10.7h8" fill="none" stroke-width="1.2"/>',
+  calibrate: '<path d="M3 14L14 3l3 3L6 17z" fill="none" stroke-width="1.3"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
   room: '<path d="M3 4h14v12H3z" fill="currentColor" fill-opacity=".18" stroke-width="1.4" stroke-dasharray="2 1.5"/><path d="M6.5 11h7M6.5 8.5h4" fill="none" stroke-width="1.4"/>',
   pan: '<path d="M7 10V5.5a1.2 1.2 0 012.4 0V9m0-3.5V4.2a1.2 1.2 0 012.4 0V9m0-3.3a1.2 1.2 0 012.4 0V10m0-2.5a1.2 1.2 0 012.4 0v4.5c0 3-2 5-5 5h-1c-2 0-3-1-4-2.3L3.6 11.4a1.2 1.2 0 011.9-1.4L7 11.5" fill="none" stroke-width="1.3"/>',
 };
@@ -48,7 +49,7 @@ export const TOOL_KEYS: Record<string, ToolName> = {
   v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
 };
 const TOOL_NAMES: Record<ToolName, string> = {
-  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', room: 'Room', pan: 'Pan',
+  select: 'Select', line: 'Line', wall: 'Wall', rect: 'Rectangle', ellipse: 'Ellipse', poly: 'Polyline', text: 'Text', dim: 'Dimension', door: 'Door', window: 'Window', room: 'Room', calibrate: 'Calibrate underlay', pan: 'Pan',
 };
 
 function buildToolbar() {
@@ -349,6 +350,32 @@ function roofFields(): Node[] {
   ].filter(Boolean) as Node[];
 }
 
+function underlayFields(): Node[] {
+  const d = app.doc;
+  const list = d.underlays.filter((u) => u.level === d.activeLevel);
+  const out: Node[] = list.map((u) => {
+    const set = (fn: (x: typeof u) => void) => mutate(() => fn(u));
+    const vis = h('input', { type: 'checkbox', checked: u.visible, title: 'Show', 'data-key': `ul-vis-${u.id}` });
+    vis.addEventListener('change', () => set((x) => { x.visible = vis.checked; }));
+    const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(u.opacity), title: 'Opacity', 'data-key': `ul-op-${u.id}` });
+    op.addEventListener('change', () => set((x) => { x.opacity = parseFloat(op.value); }));
+    return h('div', { class: 'underlay' },
+      h('div', { class: 'inline' }, vis, h('strong', {}, u.name), op),
+      h('div', { class: 'row2' },
+        lenField('X', `ul-x-${u.id}`, u.x, (v) => set((x) => { x.x = v; })),
+        lenField('Y', `ul-y-${u.id}`, u.y, (v) => set((x) => { x.y = v; }))),
+      h('div', { class: 'row2' },
+        numField('Rotation', `ul-rot-${u.id}`, u.rotation, (v) => set((x) => { x.rotation = v; }), '°', 0.5),
+        readout('Scale', `1 px = ${formatLen(u.mmPerPixel, app.doc.units)}`)),
+      h('div', { class: 'buttons' },
+        h('button', { onclick: () => startCalibration(u.id), title: 'Click two points a known distance apart, then type the distance' }, 'Set scale…'),
+        h('button', { class: 'danger', onclick: () => mutate(() => { d.underlays = d.underlays.filter((x) => x.id !== u.id); }) }, 'Remove')));
+  });
+  out.push(h('div', { class: 'buttons' },
+    h('button', { onclick: () => run('importImage'), title: 'Trace over a PNG/JPEG image or a PDF page' }, 'Add image or PDF page…')));
+  return out;
+}
+
 function materialsFields(): Node[] {
   const d = app.doc;
   return Object.values(d.materials).map((m) => {
@@ -401,7 +428,8 @@ let propsSig = '';
 function refreshProps() {
   const shapes = selectedShapes();
   const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles, app.view3d,
-    app.doc.levels, app.doc.activeLevel, app.doc.roof, app.doc.materials]);
+    app.doc.levels, app.doc.activeLevel, app.doc.roof, app.doc.materials,
+    app.doc.underlays.map((x) => [x.id, x.level, x.name, x.visible, x.opacity, x.x, x.y, x.rotation, x.mmPerPixel])]);
   if (sig === propsSig) return;
   propsSig = sig;
   const panel = $('props');
@@ -414,6 +442,8 @@ function refreshProps() {
       section('Drawing', ...docFields()), ...toolFields(),
       section(`Storey: ${activeLevelOf(app.doc).name}`, ...storeyFields()),
       section('Roof', ...roofFields()),
+      h('details', { class: 'section', open: app.doc.underlays.some((x) => x.level === app.doc.activeLevel) },
+        h('summary', {}, 'Tracing underlays'), ...underlayFields()),
       h('details', { class: 'section' }, h('summary', {}, 'Materials'), ...materialsFields()),
       h('div', { class: 'buttons' }, h('button', { onclick: () => run('view3d'), title: 'Show or hide the 3D view (F3)' },
         app.view3d === 'off' ? 'Show 3D view' : 'Hide 3D view')),
@@ -675,6 +705,7 @@ function buildTopbar() {
       title: 'Open one of the sample houses',
       onchange: (e: Event) => { const el = e.target as HTMLSelectElement; if (el.value) run(`sample:${el.value}`); el.value = ''; },
     }, h('option', { value: '' }, 'Samples…'), h('option', { value: 'bungalow' }, 'Bungalow'), h('option', { value: 'family-house' }, 'Family house')),
+    btn('Import…', 'importAny', 'Import a PDF plan (auto-detect), an image to trace, or a DXF drawing'),
     btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
     btn('Export .house.json', 'exportHouse', 'Export for HouseRotator'), btn('Export GLB', 'exportGlb', 'Export 3D model (GLB)'),
     h('span', { class: 'sep' }),

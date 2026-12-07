@@ -220,6 +220,10 @@ export async function run(cmd: string) {
     case 'toggleGrid': app.showGrid = !app.showGrid; return changed();
     case 'view3d': return setView3d(app.view3d === 'off' ? 'split' : 'off');
     case 'view3dOnly': return setView3d(app.view3d === 'only' ? 'split' : 'only');
+    case 'importPdf': return (await import('./imports')).importPlan('pdf');
+    case 'importImage': return (await import('./imports')).importPlan('image');
+    case 'importDxf': return (await import('./imports')).importPlan('dxf');
+    case 'importAny': return (await import('./imports')).importPlan();
     case 'exportHouse': return exportHouse();
     case 'exportGlb': return exportGlb();
     case 'toggleSnap': app.snap.grid = !app.snap.grid; return changed();

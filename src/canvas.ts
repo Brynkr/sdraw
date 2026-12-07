@@ -64,6 +64,7 @@ function paint() {
   if (app.showGrid) drawGrid();
   const opts: RenderOpts = { z: app.view.z * dpr, tx: app.view.tx * dpr, ty: app.view.ty * dpr, minPx: dpr };
   if (editingId) opts.skip = new Set([editingId]);
+  drawUnderlays();
   // The storey below shows faintly so the next floor can be lined up with it.
   const below = levelBelow(app.doc);
   if (below) {
@@ -87,6 +88,31 @@ function paint() {
   }
   currentTool().draw(ov);
   updateCursor();
+}
+
+const underlayImages = new Map<string, HTMLImageElement>();
+
+/** Tracing images for the active storey, under everything else (screen only, never exported). */
+function drawUnderlays() {
+  for (const u of app.doc.underlays) {
+    if (u.level !== app.doc.activeLevel || !u.visible) continue;
+    let img = underlayImages.get(u.id);
+    if (!img || img.src !== u.dataUrl) {
+      img = new Image();
+      img.onload = () => redraw();
+      img.src = u.dataUrl;
+      underlayImages.set(u.id, img);
+    }
+    if (!img.complete || !img.naturalWidth) continue;
+    ctx.save();
+    ctx.setTransform(app.view.z * dpr, 0, 0, app.view.z * dpr, app.view.tx * dpr, app.view.ty * dpr);
+    ctx.translate(u.x, u.y);
+    ctx.rotate((u.rotation * Math.PI) / 180);
+    ctx.globalAlpha = u.opacity;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, u.pixelWidth * u.mmPerPixel, u.pixelHeight * u.mmPerPixel);
+    ctx.restore();
+  }
 }
 
 function drawGrid() {

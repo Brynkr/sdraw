@@ -7,7 +7,7 @@ import {
 } from './model';
 import { Units, isImperial } from './units';
 
-export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'room' | 'pan';
+export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'room' | 'calibrate' | 'pan';
 
 export interface View { z: number; tx: number; ty: number }
 
