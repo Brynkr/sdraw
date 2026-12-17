@@ -176,7 +176,7 @@ function makeOverlay(): Overlay {
       for (const [a, b] of r.guides) o.line(a, b, 'rgba(214,51,132,0.7)', [3, 4]);
       const p = S(r.p);
       ctx.save();
-      ctx.strokeStyle = r.ref || r.kind === 'intersection' ? '#d63384' : ACCENT;
+      ctx.strokeStyle = r.ref || r.kind === 'intersection' || r.kind === 'on' ? '#d63384' : ACCENT;
       ctx.fillStyle = 'rgba(255,255,255,0.9)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -192,6 +192,8 @@ function makeOverlay(): Overlay {
           ctx.moveTo(p.x, p.y - k - 1); ctx.lineTo(p.x + k + 1, p.y); ctx.lineTo(p.x, p.y + k + 1); ctx.lineTo(p.x - k - 1, p.y); ctx.closePath(); break;
         case 'intersection':
           ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y + k); ctx.moveTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k); break;
+        case 'on': // an hourglass: on a line
+          ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k); ctx.lineTo(p.x + k, p.y + k); ctx.closePath(); break;
         default:
           ctx.moveTo(p.x - 4, p.y); ctx.lineTo(p.x + 4, p.y); ctx.moveTo(p.x, p.y - 4); ctx.lineTo(p.x, p.y + 4);
       }

@@ -204,7 +204,7 @@ class BoxTool implements Tool {
     return { x: this.start.x + Math.sign(dx || 1) * m, y: this.start.y + Math.sign(dy || 1) * m };
   }
   snapFree(e: PEvent) {
-    return snap(e.p, { free: e.alt });
+    return snap(e.p, { free: e.alt, noWall: true });
   }
   down(e: PEvent) {
     if (e.button !== 0) return;
@@ -516,9 +516,9 @@ class TextTool implements Tool {
     // Clicking an existing text edits it.
     const hit = app.doc.shapes.slice().reverse().find((s) => s.type === 'text' && isEditable(app.doc, s) && hitTest(s, e.p, 4 / app.view.z, app.doc));
     if (hit) editText(hit as TextShape, e.p);
-    else editText(null, snapAt(e).p);
+    else editText(null, snap(e.p, { free: e.alt, noWall: true }).p);
   }
-  move(e: PEvent) { this.cur = snapAt(e); redraw(); }
+  move(e: PEvent) { this.cur = snap(e.p, { free: e.alt, noWall: true }); redraw(); }
   up() {}
   key() { return false; }
   cancel() { return false; }
