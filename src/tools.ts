@@ -4,7 +4,7 @@
 import { Pt, add, sub, mul, dot, dist, norm, angleDeg, dirFromDeg, Box } from './geom';
 import {
   Shape, DimShape, TextShape, Anchor, DimMode, handles, hitTest, bounds, setKeyPoint, moveShape, nearestSeg,
-  isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, wallEndsAt, moveWallEnd, OpeningShape, OpeningKind,
+  isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, moveWallEnd, OpeningShape, OpeningKind,
   WallShape, openingGeom, clampT, OPENING_LABEL,
 } from './model';
 import { app, ToolName, ShapeInit, addShape, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
@@ -12,8 +12,7 @@ import { snap, SnapResult, effectiveGrid } from './snap';
 import { formatLen, parseLen } from './units';
 import { boxContains, boxIntersects } from './geom';
 import { toast } from './dialog';
-
-type WallEnd = { id: string; key: 'a' | 'b' };
+import { Joins, captureJoins, followJoins, followerIds } from './joins';
 
 export interface PEvent {
   /** Model point under the cursor. */
@@ -704,8 +703,8 @@ const distToSegment = (p: Pt, a: Pt, b: Pt) => {
 // ---------------------------------------------------------------- select / move / reshape
 
 type Drag =
-  | { kind: 'move'; grab: Pt; grabIsPoint: boolean; startS: Pt; started: boolean; last: Pt; links: WallEnd[] }
-  | { kind: 'handle'; id: string; key: string; origs: Map<string, Shape>; links: WallEnd[]; anchor?: Pt }
+  | { kind: 'move'; grab: Pt; grabIsPoint: boolean; startS: Pt; started: boolean; last: Pt; joins: Joins | null }
+  | { kind: 'handle'; id: string; key: string; origs: Map<string, Shape>; joins: Joins; anchor?: Pt }
   | { kind: 'box'; a: Pt; aS: Pt; b: Pt; bS: Pt; additive: boolean };
 
 class SelectTool implements Tool {
@@ -758,16 +757,16 @@ class SelectTool implements Tool {
         const i = parseInt(h.h.key.slice(1));
         anchor = s.pts[i - 1] ?? (s.closed ? s.pts[s.pts.length - 1] : s.pts[i + 1]);
       }
-      // Walls joined at this end stretch along with it; remember everything we might touch
-      // so each mouse move can start again from the original geometry.
-      const links = s.type === 'wall' && (h.h.key === 'a' || h.h.key === 'b')
-        ? wallEndsAt(app.doc, s[h.h.key], new Set([s.id])) : [];
-      const touched = new Set([s.id, ...links.map((l) => l.id)]);
+      // Walls joined to this wall (at its ends or in a T) and rooms drawn on it follow; remember
+      // everything we might touch so each mouse move can start again from the original geometry.
+      const joins = s.type === 'wall' && (h.h.key === 'a' || h.h.key === 'b')
+        ? captureJoins(app.doc, new Set([s.id])) : { corners: [], tees: [], rooms: [] };
+      const touched = new Set([s.id, ...followerIds(joins)]);
       const origs = new Map<string, Shape>();
       for (const x of app.doc.shapes) {
         if (touched.has(x.id) || (x.type === 'opening' && touched.has(x.wall))) origs.set(x.id, cloneShape(x));
       }
-      this.drag = { kind: 'handle', id: s.id, key: h.h.key, origs, links, anchor: anchor && { ...anchor } };
+      this.drag = { kind: 'handle', id: s.id, key: h.h.key, origs, joins, anchor: anchor && { ...anchor } };
       return;
     }
     const hit = this.hitShape(e.p);
@@ -781,7 +780,7 @@ class SelectTool implements Tool {
       // Grab by a key point when close to one, so the moved shape snaps exactly.
       const r = snap(e.p, { free: e.alt });
       const grabIsPoint = !!r.ref && app.sel.has(r.ref.id);
-      this.drag = { kind: 'move', grab: grabIsPoint ? r.p : e.p, grabIsPoint, startS: e.s, started: false, last: { x: 0, y: 0 }, links: [] };
+      this.drag = { kind: 'move', grab: grabIsPoint ? r.p : e.p, grabIsPoint, startS: e.s, started: false, last: { x: 0, y: 0 }, joins: null };
       return;
     }
     this.drag = { kind: 'box', a: e.p, aS: e.s, b: e.p, bS: e.s, additive: e.shift };
@@ -808,7 +807,7 @@ class SelectTool implements Tool {
     if (d.kind === 'handle') {
       const s = shapeById(d.id);
       if (!s) return;
-      const exclude = new Set([d.id, ...d.links.map((l) => l.id)]);
+      const exclude = new Set([d.id, ...followerIds(d.joins)]);
       const r = snap(e.p, { anchor: d.anchor, exclude, constrain: e.shift, free: e.alt });
       this.cur = r;
       // Re-apply from the originals each time so rounding never accumulates.
@@ -816,10 +815,7 @@ class SelectTool implements Tool {
       const fresh = shapeById(d.id)!;
       if (fresh.type === 'wall' && (d.key === 'a' || d.key === 'b')) {
         moveWallEnd(app.doc, fresh, d.key, r.p);
-        for (const l of d.links) {
-          const w = shapeById(l.id);
-          if (w?.type === 'wall') moveWallEnd(app.doc, w, l.key, r.p);
-        }
+        followJoins(app.doc, d.joins);
       } else {
         setKeyPoint(fresh, d.key, r.p, app.doc);
         if (fresh.type === 'dim' && (d.key === 'a' || d.key === 'b') && r.ref && r.ref.id !== d.id) fresh[d.key].ref = { ...r.ref };
@@ -832,21 +828,15 @@ class SelectTool implements Tool {
       if (dist(e.s, d.startS) < 3) return;
       d.started = true;
       begin();
-      // Unselected walls whose ends touch a selected wall get stretched to stay joined.
-      const seen = new Set<string>();
-      for (const s of app.doc.shapes) {
-        if (!app.sel.has(s.id) || s.type !== 'wall') continue;
-        for (const p of [s.a, s.b]) {
-          for (const l of wallEndsAt(app.doc, p, app.sel)) {
-            const k = l.id + l.key;
-            if (!seen.has(k)) { seen.add(k); d.links.push(l); }
-          }
-        }
-      }
+      // Unselected walls joined to a selected wall (at a corner or in a T) stretch to stay joined,
+      // and rooms drawn on the walls keep their corners on them.
+      const walls = new Set(app.doc.shapes.filter((s) => s.type === 'wall' && app.sel.has(s.id)).map((s) => s.id));
+      d.joins = captureJoins(app.doc, walls, app.sel);
     }
     let delta: Pt;
     if (d.grabIsPoint) {
-      const r = snap(e.p, { exclude: app.sel, free: e.alt, anchor: e.shift ? d.grab : undefined, constrain: e.shift });
+      const exclude = d.joins ? new Set([...app.sel, ...followerIds(d.joins)]) : app.sel;
+      const r = snap(e.p, { exclude, free: e.alt, anchor: e.shift ? d.grab : undefined, constrain: e.shift });
       this.cur = r;
       delta = sub(r.p, d.grab);
     } else {
@@ -864,10 +854,7 @@ class SelectTool implements Tool {
     const step = sub(delta, d.last);
     d.last = delta;
     for (const s of app.doc.shapes) if (app.sel.has(s.id)) moveShape(s, step, app.doc, app.sel);
-    for (const l of d.links) {
-      const w = shapeById(l.id);
-      if (w?.type === 'wall') moveWallEnd(app.doc, w, l.key, add(w[l.key], step));
-    }
+    if (d.joins) followJoins(app.doc, d.joins);
     redraw();
   }
 

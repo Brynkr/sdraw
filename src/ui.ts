@@ -1,6 +1,6 @@
 // Toolbar, properties panel, layers panel and status bar.
 
-import { setUnitDefaults, select } from './app';
+import { setUnitDefaults, select, editSelection } from './app';
 import { app, onChange, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
 import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings, BoundaryShape } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
@@ -122,7 +122,7 @@ function selectField<T extends string>(label: string, key: string, value: T, opt
 const section = (title: string, ...kids: (Node | null | false)[]) =>
   h('div', { class: 'section' }, h('h3', {}, title), ...kids);
 
-const edit = (fn: (s: Shape) => void) => mutate(() => selectedShapes().forEach(fn));
+const edit = editSelection;
 
 // ---------------------------------------------------------------- properties panel
 

@@ -6,6 +6,7 @@ import {
   isEditable, cloneShape, Layer, newLevel,
 } from './model';
 import { Units, isImperial } from './units';
+import { captureJoins, followJoins } from './joins';
 
 export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'room' | 'boundary' | 'calibrate' | 'pan';
 
@@ -204,7 +205,20 @@ export function selectAll() {
 export function moveSelection(d: Pt) {
   if (!app.sel.size) return;
   mutate(() => {
+    const joins = captureJoins(app.doc, selectedWallIds(), app.sel);
     for (const s of selectedShapes()) moveShape(s, d, app.doc, app.sel);
+    followJoins(app.doc, joins);
+  });
+}
+
+const selectedWallIds = () => new Set(selectedShapes().filter((s) => s.type === 'wall').map((s) => s.id));
+
+/** Change the selected shapes; walls joined to selected walls, and rooms on them, stay joined. */
+export function editSelection(fn: (s: Shape) => void) {
+  mutate(() => {
+    const joins = captureJoins(app.doc, selectedWallIds(), app.sel);
+    selectedShapes().forEach(fn);
+    followJoins(app.doc, joins);
   });
 }
 
