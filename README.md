@@ -8,7 +8,7 @@ Simple, precise drawing for floor plans, with a live 3D house beside the plan. S
 |---|---|---|
 | V | Select | click, shift-click, drag a box (left→right = enclosed, right→left = touching) |
 | H | Pan | or hold Space and drag, or middle-drag |
-| W | Wall | click-click-click; walls join cleanly at corners; Enter / Esc / double-click ends the run |
+| W | Wall | click-click-click; walls join cleanly at corners; Enter / Esc / double-click / right-click ends the run |
 | O | Door | click a wall; point at either side of the wall to pick the swing; Tab flips the hinge |
 | N | Window | click a wall |
 | L | Line | |
@@ -17,8 +17,10 @@ Simple, precise drawing for floor plans, with a live 3D house beside the plan. S
 | E | Ellipse | Shift = circle |
 | D | Dimension | click a wall or line to dimension it, or click two points; Tab = aligned / horizontal / vertical |
 | T | Text | double-click text with Select to edit |
-| M | Room | click the corners; a room gets a name, an area label and a floor in 3D |
+| M | Room | click inside walls to make a room of the space they enclose, or click the corners; a room gets a name (double-click it with Select to rename), an area label and a floor in 3D |
 | B | Land boundary | click the corners of the land; set fences per side afterwards |
+
+**Getting started.** An empty drawing shows how to start: draw walls, import a plan, open a sample house or open a drawing (and pick the units). Press **?** at any time for the list of keyboard shortcuts. Right-click a shape for its common actions (flip a door, rename a room, move to another layer or storey, delete…), or an empty spot for undo, paste, zoom and the 3D view.
 
 **Typing exact sizes.** After the first click, type a value and press Enter. Values go straight into the measurement box at the bottom left.
 - Lines, walls and polylines: `3600`, `3.6m`, `12'6"`, `2400+100`, or `3600<90` for a length at an angle (degrees, counter-clockwise from the right).
@@ -27,11 +29,11 @@ Simple, precise drawing for floor plans, with a live 3D house beside the plan. S
 
 Plain numbers use the drawing's units. You can add a unit to any value (`mm`, `cm`, `m`, `in`/`"`, `ft`/`'`).
 
-**Snapping.** Snaps to endpoints, midpoints, centres, intersections, alignment with other points (dashed pink guides), 15° angles and the grid. Hold Shift to lock to 45°, or Alt to turn snapping off. Use the toggles in the status bar to switch individual snaps on or off.
+**Snapping.** Snaps to endpoints, midpoints, centres, intersections, anywhere along a wall's centreline ("On wall", so a wall can start or end in the middle of another), alignment with other points (dashed pink guides), 15° angles and the grid. Hold Shift to lock to 45°, or Alt to turn snapping off. Use the toggles in the status bar to switch individual snaps on or off.
 
 **Doors and windows** sit inside a wall and cut a gap in it. They snap along the wall so the distance from the nearer wall end lands on the grid, and the preview shows the distance to both ends. You can also type a distance from the nearer end and press Enter. Drag one to slide it along its wall, or drag a jamb to resize it. The properties panel switches between door, window and plain opening, sets the width or exact distances, and flips the swing side or hinge. Deleting a wall deletes its doors and windows; copying or duplicating a wall brings them along.
 
-**Joined walls stay joined.** Moving a wall, or dragging one of its ends, stretches the walls whose ends meet it. Doors and windows keep their place on the plan. (Walls that meet in a T, against the middle of another wall, don't follow yet.)
+**Joined walls stay joined.** Moving a wall (by dragging, with the arrow keys or in the properties panel), or dragging one of its ends, stretches the walls whose ends meet it, at a corner or in a T against its middle. Rooms drawn on the walls keep their corners on them. Doors and windows keep their place on the plan.
 
 **Storeys.** The Storeys panel lists the floors, top first. Click one to edit it: only that storey is drawn and edited, and the one below shows faintly so you can line walls up (you can snap to it). **＋** adds a storey on top and can copy the walls, doors and windows of the one below. Double-click to rename. With nothing selected, the properties panel sets the storey's floor level, wall height, slab and the roof over any part with nothing above it. Move shapes to another storey with the Storey menu in their properties. Every shape also has a layer, which says what kind of thing it is (walls, rooms, dimensions…); the two are independent.
 
@@ -52,13 +54,13 @@ Plain numbers use the drawing's units. You can add a unit to any value (`mm`, `c
 
 **HouseRotator files.** Open accepts HouseRotator `.house.json` projects as well as `.sdraw` drawings, and File → Open Sample House has its two samples. Saving keeps the file's format. Save As can write either; a `.house.json` only holds walls, doors, windows, rooms, storeys, roof, materials, site and underlays, so SDraw warns before dropping dimensions, text and other shapes. File → Export 3D Model writes a `.glb` for any glTF viewer.
 
-**Autosave.** Unsaved work is kept every 15 seconds and offered back if SDraw closes without saving.
+**Autosave.** Unsaved work is kept every 15 seconds and offered back (Restore or Discard) if SDraw closes without saving.
 
 **Dimensions stay attached.** A dimension placed on a wall or on snapped points follows those shapes when they move.
 
 **Scale.** Line weights (mm) and text sizes (pt) are paper sizes at the drawing scale (default 1:50). Exports come out at true scale: an SVG exported at 1:50 prints at 1:50.
 
-**Layers.** The highlighted layer receives new shapes. The eye icon hides a layer and the padlock locks it. Double-click a name to rename it. To move shapes to another layer, select them and use the Layer dropdown in the properties panel.
+**Layers.** The highlighted layer receives new shapes. Picking a tool makes its layer the active one (Wall, Door and Window: Walls; Room: Rooms; Dimension: Dimensions; Text: Notes; Boundary: Site); click another layer to draw on that instead. The eye icon hides a layer and the padlock locks it. Double-click a name to rename it. To move shapes to another layer, select them and use the Layer dropdown in the properties panel.
 
 **Files.** Drawings are saved as `.sdraw` (readable JSON; 0.4 writes version 2, and older drawings are upgraded when opened). SVG and PNG export show the active storey.
 
@@ -77,7 +79,8 @@ Code layout (`src/`):
 - `model.ts`: the drawing: shapes, layers, storeys, materials, roof, underlays; geometry; file upgrades
 - `render.ts`, `export.ts`: canvas drawing; SVG/PNG
 - `snap.ts`, `tools.ts`, `canvas.ts`: snapping, tools, view and input
-- `ui.ts`, `dialog.ts`, `commands.ts`, `imports.ts`, `autosave.ts`: panels, dialogs, commands, importers, autosave
+- `ui.ts`, `dialog.ts`, `contextmenu.ts`, `help.ts`, `commands.ts`, `imports.ts`, `autosave.ts`: panels, dialogs, right-click menu, shortcut list, commands, importers, autosave
+- `joins.ts`, `roomdetect.ts`: keeping walls and rooms joined when walls move; finding the spaces walls enclose
 - `app.ts`: state and undo
 - `house3d/`: the 3D view. `adapter.ts` converts between SDraw drawings and HouseRotator projects; `viewer.ts` draws them with three.js (walls, roofs, fences, picking, walk mode)
 - `hr/`: code that came from HouseRotator (its git history is part of this repo's). `hr/core` is the house geometry: walls around openings, slabs, roofs, hips, fences, the project validator and samples. `hr/io` has the PDF plan detector, DXF/image/PDF readers. `hr/editor` has calibration and boundary helpers.
