@@ -343,6 +343,11 @@ export function initCanvas() {
   const resize = () => {
     const r = stage.getBoundingClientRect();
     const firstSize = !W;
+    // Keep the middle of the view where it was (e.g. when the 3D view opens beside the plan).
+    if (W && r.width) {
+      app.view.tx += (r.width - W) / 2;
+      app.view.ty += (r.height - H) / 2;
+    }
     W = r.width; H = r.height; dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
