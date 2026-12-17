@@ -36,6 +36,7 @@ function groups(): [string, Row[]][] {
       [`${MOD}A`, 'Select all'],
       ['Esc', 'Deselect'],
       ['Double-click text', 'Edit it'],
+      ['Double-click a room', 'Rename it'],
     ]],
     ['View', [
       ['Space + drag, middle-drag', 'Pan'],

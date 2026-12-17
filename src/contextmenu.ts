@@ -6,7 +6,7 @@ import {
   arrange, moveSelectionToLayer, moveSelectionToLevel, addRoom, undo, redo, canUndo, canRedo,
 } from './app';
 import { shapeLabel, TYPE_LABEL, type Shape } from './model';
-import { setTool, shapeAt, editText } from './tools';
+import { setTool, shapeAt, editText, focusProp } from './tools';
 import { run } from './commands';
 import { MOD, isMac } from './platform';
 import type { PEvent } from './tools';
@@ -150,7 +150,7 @@ function shapeItems(hit: Shape): MenuItem[] {
       'sep');
   }
   if (one?.type === 'text') items.push({ label: 'Edit text', action: () => editText(one, { x: one.x, y: one.y }) }, 'sep');
-  if (one?.type === 'room') items.push({ label: 'Rename room…', action: () => focusField('roomname') }, 'sep');
+  if (one?.type === 'room') items.push({ label: 'Rename room…', action: () => focusProp('roomname') }, 'sep');
   if (one && (one.type === 'rect' || (one.type === 'poly' && one.closed))) {
     const pts = one.type === 'rect'
       ? [{ x: one.x, y: one.y }, { x: one.x + one.w, y: one.y }, { x: one.x + one.w, y: one.y + one.h }, { x: one.x, y: one.y + one.h }]
@@ -208,10 +208,3 @@ function drawingItems(): MenuItem[] {
   ];
 }
 
-/** Focus a field in the properties panel (after it has been rebuilt for the new selection). */
-function focusField(key: string) {
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const el = document.querySelector<HTMLInputElement>(`#props [data-key="${key}"]`);
-    if (el) { el.focus(); el.select(); }
-  }));
-}

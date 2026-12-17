@@ -844,6 +844,12 @@ class SelectTool implements Tool {
       editText(hit, e.p);
       return;
     }
+    if (e.clicks >= 2 && hit?.type === 'room') {
+      // Double-click a room to name it.
+      select([hit.id]);
+      focusProp('roomname');
+      return;
+    }
     if (hit) {
       if (e.shift) { select([hit.id], true); return; }
       if (!app.sel.has(hit.id)) select([hit.id]);
@@ -1080,12 +1086,30 @@ export const tools: Record<ToolName, Tool> = {
 
 export const currentTool = () => tools[app.tool];
 
+/** Focus a field in the properties panel once it has been rebuilt for the current selection. */
+export function focusProp(key: string) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLInputElement>(`#props [data-key="${key}"]`);
+    if (el) { el.focus(); el.select(); }
+  }));
+}
+
 /** Topmost editable shape at a model point (what a click with the Select tool would pick). */
 export const shapeAt = (p: Pt) => (tools.select as SelectTool).hitShape(p);
+
+/** Layers that new shapes from these tools belong on (by the starting layer names). */
+const TOOL_LAYER: Partial<Record<ToolName, string>> = {
+  wall: 'walls', door: 'walls', window: 'walls', room: 'rooms', boundary: 'site', dim: 'dimensions', text: 'notes',
+};
 
 export function setTool(name: ToolName) {
   closeTextEditor(true);
   currentTool().cancel();
+  // Picking a tool makes its kind of layer the active one (if there is one, shown and unlocked), so
+  // dimensions land on Dimensions and so on. Choosing another layer afterwards still works.
+  const want = name !== app.tool ? TOOL_LAYER[name] : undefined;
+  const layer = want && app.doc.layers.find((l) => l.name.trim().toLowerCase() === want && l.visible && !l.locked);
+  if (layer) app.doc.activeLayer = layer.id;
   app.tool = name;
   if (name !== 'select') {
     (tools.select as SelectTool).hover = null;

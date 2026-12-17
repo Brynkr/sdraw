@@ -251,6 +251,11 @@ function geometryFields(s: Shape): Node[] {
       for (let i = 0; i < s.pts.length; i++) per += dist(s.pts[i], s.pts[(i + 1) % s.pts.length]);
       const name = h('input', { type: 'text', value: s.name, 'data-key': 'roomname' });
       name.addEventListener('change', () => edit((x) => { if (x.type === 'room') x.name = name.value.trim() || 'Room'; }));
+      // Enter names it and goes back to drawing; Esc goes back without renaming.
+      name.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') name.value = s.name;
+        if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('canvas').focus(); }
+      });
       return [
         h('label', { class: 'field' }, h('span', {}, 'Name'), name),
         materialField('Floor', 'rfloor', roomFloor(s), 'floor', (v) => edit((x) => { if (x.type === 'room') x.floor = v; })),
