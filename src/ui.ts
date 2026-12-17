@@ -436,20 +436,26 @@ function materialsFields(): Node[] {
   });
 }
 
+const UNIT_OPTIONS = () => (Object.keys(UNIT_LABEL) as Units[]).map((k) => [k, UNIT_LABEL[k]] as [Units, string]);
+
+/** Change the drawing's units; switching between metric and imperial also picks a suitable grid and tool sizes. */
+function setUnits(v: Units) {
+  const d = app.doc;
+  mutate(() => {
+    const wasImperial = isImperial(d.units);
+    d.units = v;
+    if (wasImperial !== isImperial(v)) {
+      const g = defaultGrid(v);
+      d.grid = g.grid; d.gridMajor = g.major;
+      setUnitDefaults(v);
+    }
+  });
+}
+
 function docFields(): Node[] {
   const d = app.doc;
   const out: Node[] = [
-    selectField<Units>('Units', 'units', d.units, (Object.keys(UNIT_LABEL) as Units[]).map((k) => [k, UNIT_LABEL[k]]), (v) => {
-      mutate(() => {
-        const wasImperial = isImperial(d.units);
-        d.units = v;
-        if (wasImperial !== isImperial(v)) {
-          const g = defaultGrid(v);
-          d.grid = g.grid; d.gridMajor = g.major;
-          setUnitDefaults(v);
-        }
-      });
-    }),
+    selectField<Units>('Units', 'units', d.units, UNIT_OPTIONS(), setUnits),
     numField('Scale  1 :', 'scale', d.scale, (v) => { if (v > 0) mutate(() => { d.scale = v; }); }, '', 1),
     lenField('Grid spacing', 'grid', d.grid, (v) => mutate(() => { d.grid = v; }), { min: 0.1 }),
   ];
@@ -738,6 +744,39 @@ function refreshStatus() {
   $('active-layer').title = 'Storey · layer that new shapes go on';
 }
 
+// ---------------------------------------------------------------- empty drawing: how to start
+
+let welcomeUnits: HTMLSelectElement | null = null;
+
+function buildWelcome() {
+  const action = (title: string, text: string, onclick: () => void, key?: string) => h('button', { class: 'action', onclick },
+    h('strong', {}, title, key ? h('kbd', {}, key) : null), h('span', {}, text));
+  welcomeUnits = h('select', { onchange: () => setUnits(welcomeUnits!.value as Units) },
+    ...UNIT_OPTIONS().map(([v, l]) => h('option', { value: v }, l)));
+  const card = h('div', { class: 'card', role: 'dialog', 'aria-label': 'Start a floor plan' },
+    h('h2', {}, 'Start a floor plan'),
+    action('Draw walls', 'Click to start, then click each corner. Type a length such as 3600 and press Enter for an exact size.', () => setTool('wall'), 'W'),
+    action('Import a plan…', 'A PDF from CAD (its walls are read automatically), or an image or PDF page to trace over.', () => run('importAny')),
+    h('div', { class: 'action samples' },
+      h('strong', {}, 'Open a sample house'),
+      h('span', { class: 'inline' },
+        h('button', { onclick: () => run('sample:bungalow') }, 'Bungalow'),
+        h('button', { onclick: () => run('sample:family-house') }, 'Two-storey family house'))),
+    action('Open a drawing…', 'An SDraw drawing (.sdraw) or a HouseRotator project (.house.json).', () => run('open')),
+    h('label', { class: 'units' }, h('span', {}, 'Units'), welcomeUnits),
+    h('p', { class: 'note' }, 'Press ', h('kbd', {}, '?'), ' to see every keyboard shortcut.'),
+  );
+  $('stage').append(h('div', { id: 'welcome', hidden: true }, card));
+}
+
+function refreshWelcome() {
+  const d = app.doc;
+  const empty = !d.shapes.length && !d.underlays.length;
+  const el = $('welcome');
+  el.hidden = !(empty && app.tool === 'select' && app.view3d !== 'only');
+  if (!el.hidden && welcomeUnits && document.activeElement !== welcomeUnits) welcomeUnits.value = d.units;
+}
+
 // ---------------------------------------------------------------- title / top bar
 
 let lastTitle = '';
@@ -781,12 +820,14 @@ export function initUI() {
   buildLayersPanel();
   buildLevelsPanel();
   buildStatus();
+  buildWelcome();
   let queued = false;
   onChange(() => {
     // Batch to one refresh per frame; lets focus settle when tabbing between fields.
     refreshToolbar();
     refreshStatus();
     refreshTitle();
+    refreshWelcome();
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {
