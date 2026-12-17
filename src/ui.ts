@@ -123,6 +123,22 @@ function selectField<T extends string>(label: string, key: string, value: T, opt
 const section = (title: string, ...kids: (Node | null | false)[]) =>
   h('div', { class: 'section' }, h('h3', {}, title), ...kids);
 
+/** Which collapsible panel sections are open (remembered between panel rebuilds and sessions). */
+const SECTIONS_KEY = 'sdraw.sections';
+const sectionOpen: Record<string, boolean> = (() => {
+  try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}') ?? {}; } catch { return {}; }
+})();
+
+/** A section that can be folded away by clicking its title. */
+function foldable(id: string, title: string, defaultOpen: boolean, ...kids: (Node | null | false)[]) {
+  const d = h('details', { class: 'section', open: sectionOpen[id] ?? defaultOpen }, h('summary', {}, title), ...kids);
+  d.addEventListener('toggle', () => {
+    sectionOpen[id] = d.open;
+    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify(sectionOpen)); } catch { /* storage unavailable */ }
+  });
+  return d;
+}
+
 const edit = editSelection;
 
 // ---------------------------------------------------------------- properties panel
@@ -495,14 +511,15 @@ function refreshProps() {
   panel.replaceChildren();
 
   if (!shapes.length) {
+    // The tool being used comes first; then the storey (used most), then settings set once.
     panel.append(
-      section('Drawing', ...docFields()), ...toolFields(),
-      section(`Storey: ${activeLevelOf(app.doc).name}`, ...storeyFields()),
-      section('Roof', ...roofFields()),
-      section('Land', ...landFields()),
-      h('details', { class: 'section', open: app.doc.underlays.some((x) => x.level === app.doc.activeLevel) },
-        h('summary', {}, 'Tracing underlays'), ...underlayFields()),
-      h('details', { class: 'section' }, h('summary', {}, 'Materials'), ...materialsFields()),
+      ...toolFields(),
+      foldable('storey', `Storey: ${activeLevelOf(app.doc).name}`, true, ...storeyFields()),
+      foldable('drawing', 'Drawing', true, ...docFields()),
+      foldable('roof', 'Roof', true, ...roofFields()),
+      foldable('land', 'Land', true, ...landFields()),
+      foldable('underlays', 'Tracing underlays', app.doc.underlays.some((x) => x.level === app.doc.activeLevel), ...underlayFields()),
+      foldable('materials', 'Materials', false, ...materialsFields()),
       h('div', { class: 'buttons' }, h('button', { onclick: () => run('view3d'), title: 'Show or hide the 3D view (F3)' },
         app.view3d === 'off' ? 'Show 3D view' : 'Hide 3D view')),
     );
@@ -516,7 +533,7 @@ function refreshProps() {
       const t = (shapes[0] as Extract<Shape, { type: 'wall' }>).thickness;
       panel.append(section(title, lenField('Thickness', 'thick', t, (v) => { app.wallThickness = v; edit((x) => { if (x.type === 'wall') x.thickness = v; }); }, { min: 1 })));
     } else panel.append(section(title));
-    panel.append(section('Style', ...styleFields(shapes)));
+    panel.append(foldable('style', 'Style', true, ...styleFields(shapes)));
     const layerIds = new Set(shapes.map((s) => s.layer));
     panel.append(section('Arrange',
       selectField('Layer', 'layer', layerIds.size === 1 ? [...layerIds][0] : '', [
