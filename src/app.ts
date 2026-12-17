@@ -127,10 +127,13 @@ function pruneSelection() {
 
 /** The document's content for "unsaved changes" checks; which storey/layer is active doesn't count. */
 const contentKey = (d: Doc) => JSON.stringify({ ...d, activeLayer: undefined, activeLevel: undefined });
-export const isDirty = () => contentKey(app.doc) !== app.savedSnapshot;
+/** An untitled drawing with nothing in it has nothing to lose, whatever its settings. */
+const isBlank = () => app.filePath === null && !app.doc.shapes.length && !app.doc.underlays.length;
+export const isDirty = () => !isBlank() && contentKey(app.doc) !== app.savedSnapshot;
 
-export function markSaved(path: string | null, name: string) {
-  try { localStorage.removeItem('sdraw.autosave'); } catch { /* storage unavailable */ }
+/** The drawing now matches what's on disk (also: a fresh start). Drops the autosaved copy unless told not to. */
+export function markSaved(path: string | null, name: string, clearAutosave = true) {
+  if (clearAutosave) try { localStorage.removeItem('sdraw.autosave'); } catch { /* storage unavailable */ }
   app.filePath = path;
   app.fileName = name;
   app.savedSnapshot = contentKey(app.doc);
@@ -300,6 +303,20 @@ export function docBounds(onlySelected = false): Box | null {
     b = unionBox(b, bounds(s, app.doc));
   }
   return boxValid(b) ? b : null;
+}
+
+/** Add a room (a named floor) on the Rooms layer, if there is one, and select it. Returns its id. */
+export function addRoom(pts: Pt[], name?: string): string {
+  let id = '';
+  mutate(() => {
+    const n = app.doc.shapes.filter((x) => x.type === 'room' && x.level === app.doc.activeLevel).length + 1;
+    const r = addShape({ type: 'room', pts: pts.map((p) => ({ x: p.x, y: p.y })), name: name ?? `Room ${n}` });
+    const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
+    if (rooms) r.layer = rooms.id;
+    app.sel = new Set([r.id]);
+    id = r.id;
+  });
+  return id;
 }
 
 // ---------- layers ----------

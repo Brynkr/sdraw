@@ -134,6 +134,9 @@ dialog.modal h2 { font-size: 16px; margin: 0 0 4px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .modal-actions button, .modal-body button { border: 1px solid var(--border); background: #fff; border-radius: 7px; padding: 5px 12px; cursor: pointer; }
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.modal-actions button.danger:not(.primary) { color: var(--danger); }
+.modal-actions button.primary.danger { background: var(--danger); border-color: var(--danger); }
+.modal-body .message { margin: 0 0 8px; line-height: 1.45; white-space: pre-line; }
 .modal-actions button:disabled { opacity: .5; cursor: default; }
 .check-list { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; }
 .progress { height: 6px; border-radius: 3px; background: #e8ebf0; overflow: hidden; margin: 10px 0; }

@@ -1,6 +1,8 @@
 // Bridge to the desktop shell (Electron preload). Falls back to browser
 // downloads/uploads when running as a plain web page (e.g. `npm run dev`).
 
+import { choose, alertModal } from './dialog';
+
 export interface FileFilter { name: string; extensions: string[] }
 
 interface DesktopApi {
@@ -73,12 +75,16 @@ export async function exportFile(defaultName: string, data: string | Uint8Array,
 
 export async function askUnsaved(name: string): Promise<'save' | 'discard' | 'cancel'> {
   if (desktop) return desktop.askUnsaved(name);
-  return confirm(`Discard unsaved changes to “${name}”?`) ? 'discard' : 'cancel';
+  return (await choose('Unsaved changes', `Do you want to save the changes you made to “${name}”?\n\nYour changes will be lost if you don't save them.`, [
+    { label: "Don't save", value: 'discard' as const, danger: true },
+    { label: 'Cancel', value: 'cancel' as const },
+    { label: 'Save', value: 'save' as const, primary: true },
+  ])) ?? 'cancel';
 }
 
 export async function showError(message: string) {
   if (desktop) return desktop.showError(message);
-  alert(message);
+  return alertModal('SDraw', message);
 }
 
 /** Pick a file and read its bytes (plans: PDF, images, DXF). */

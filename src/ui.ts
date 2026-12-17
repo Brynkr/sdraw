@@ -1,6 +1,6 @@
 // Toolbar, properties panel, layers panel and status bar.
 
-import { setUnitDefaults, select, editSelection } from './app';
+import { setUnitDefaults, select, editSelection, addRoom } from './app';
 import { app, onChange, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
 import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings, BoundaryShape } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
@@ -13,6 +13,7 @@ import { toHouseProject } from './house3d/adapter';
 import { run } from './commands';
 import { onCursorMove } from './canvas';
 import { desktop, isDesktop, MOD } from './platform';
+import { choose, confirmModal } from './dialog';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -193,7 +194,7 @@ function geometryFields(s: Shape): Node[] {
         readout(s.closed ? 'Perimeter' : 'Length', formatLen(per, u())),
         s.closed ? readout('Area', areaText(polyArea(s.pts))) : null,
         s.closed ? h('div', { class: 'buttons' }, h('button', {
-          onclick: () => makeRoom(s.pts), title: 'Add a room (a floor in 3D) with this outline',
+          onclick: () => addRoom(s.pts, 'Room'), title: 'Add a room (a floor in 3D) with this outline',
         }, 'Make room from shape')) : null,
       ].filter(Boolean) as Node[];
     }
@@ -331,16 +332,6 @@ function styleFields(shapes: Shape[]): Node[] {
 function materialField(label: string, key: string, value: string, kind: 'wall' | 'floor' | 'roof', apply: (id: string) => void) {
   const mats = Object.values(app.doc.materials).filter((m) => m.kind === kind || m.kind === 'any' || m.id === value);
   return selectField(label, key, value, mats.map((m) => [m.id, m.name] as [string, string]), apply);
-}
-
-/** Turn a closed outline into a room on the Rooms layer (if there is one). */
-function makeRoom(pts: { x: number; y: number }[]) {
-  mutate(() => {
-    const r = addShape({ type: 'room', pts: pts.map((p) => ({ ...p })), name: 'Room' });
-    const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
-    if (rooms) r.layer = rooms.id;
-    app.sel = new Set([r.id]);
-  });
 }
 
 function storeyFields(): Node[] {
@@ -583,15 +574,21 @@ function refreshLevels() {
 }
 
 function buildLevelsPanel() {
-  $('level-add').onclick = () => {
+  $('level-add').onclick = async () => {
     const top = app.doc.levels[app.doc.levels.length - 1];
     const hasWalls = app.doc.shapes.some((s) => s.level === top.id && s.type === 'wall');
-    addLevel(hasWalls && confirm(`Copy the walls, doors and windows of “${top.name}” onto the new storey?`));
+    if (!hasWalls) return addLevel(false);
+    const copy = await choose('Add a storey', `The new storey goes on top of “${top.name}”. Start it with a copy of that storey's walls, doors and windows?`, [
+      { label: 'Cancel', value: null },
+      { label: 'Empty storey', value: false },
+      { label: 'Copy walls', value: true, primary: true },
+    ]);
+    if (copy !== null) addLevel(copy);
   };
-  $('level-del').onclick = () => {
+  $('level-del').onclick = async () => {
     const l = activeLevelOf(app.doc);
     const n = app.doc.shapes.filter((s) => s.level === l.id).length;
-    if (n && !confirm(`Delete storey “${l.name}” and its ${n} shape${n === 1 ? '' : 's'}?`)) return;
+    if (n && !(await confirmModal('Delete storey', `Delete “${l.name}” and the ${n} shape${n === 1 ? '' : 's'} on it? You can undo this.`, 'Delete storey', { danger: true }))) return;
     deleteLevel(l.id);
   };
 }
@@ -666,10 +663,11 @@ function refreshLayers() {
 
 function buildLayersPanel() {
   $('layer-add').onclick = () => addLayer();
-  $('layer-del').onclick = () => {
+  $('layer-del').onclick = async () => {
     const l = activeLayer();
     const n = app.doc.shapes.filter((s) => s.layer === l.id).length;
-    if (n && !confirm(`Delete layer “${l.name}” and its ${n} shape${n === 1 ? '' : 's'}?`)) return;
+    const where = app.doc.levels.length > 1 ? ' (on every storey)' : '';
+    if (n && !(await confirmModal('Delete layer', `Delete layer “${l.name}” and the ${n} shape${n === 1 ? '' : 's'} on it${where}? You can undo this.`, 'Delete layer', { danger: true }))) return;
     deleteLayer(l.id);
   };
   $('layer-up').onclick = () => moveLayer(app.doc.activeLayer, 1);

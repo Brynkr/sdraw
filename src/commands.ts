@@ -11,6 +11,7 @@ import { toSVG, toPNG } from './export';
 import { zoomBy, zoomToFit, zoomActualSize } from './canvas';
 import { setTool, closeTextEditor } from './tools';
 import { desktop, openFile, saveFile, exportFile, askUnsaved, showError } from './platform';
+import { choose } from './dialog';
 
 const baseName = () => app.fileName.replace(/\.(sdraw|house\.json|json)$/i, '') || 'Untitled';
 
@@ -28,15 +29,20 @@ function serialise(format: 'sdraw' | 'house'): string {
 }
 
 /** HouseRotator files keep walls, openings and rooms only: say what would be lost. */
-function okToLoseExtras(): boolean {
+async function houseFormatChoice(): Promise<'house' | 'sdraw' | 'cancel'> {
   const n = sdrawOnlyCount();
-  return !n || confirm(
+  if (!n) return 'house';
+  return (await choose('Save as a HouseRotator project?',
     `A HouseRotator project only keeps walls, doors, windows and rooms. ${n} other shape${n === 1 ? '' : 's'} ` +
-    '(dimensions, text, lines…) and the layers will not be saved in it.\n\nSave anyway? (Cancel lets you save an .sdraw file instead.)');
+    '(dimensions, text, lines…) and the layers would not be saved in it.\n\nAn SDraw drawing (.sdraw) keeps everything.', [
+      { label: 'Cancel', value: 'cancel' as const },
+      { label: 'Save .house.json anyway', value: 'house' as const, danger: true },
+      { label: 'Save as .sdraw', value: 'sdraw' as const, primary: true },
+    ])) ?? 'cancel';
 }
 
 /** Make sure unsaved work is dealt with. Returns false if the user cancelled. */
-async function confirmDiscard(): Promise<boolean> {
+export async function confirmDiscard(): Promise<boolean> {
   closeTextEditor(true);
   if (!isDirty()) return true;
   const choice = await askUnsaved(app.fileName);
@@ -50,7 +56,9 @@ export async function save(as: boolean): Promise<boolean> {
   try {
     // Plain Save of a .house.json keeps that format, unless the user would rather not lose content.
     if (!as && app.filePath && app.fileFormat === 'house') {
-      if (!okToLoseExtras()) return save(true);
+      const choice = await houseFormatChoice();
+      if (choice === 'cancel') return false;
+      if (choice === 'sdraw') return save(true);
       const res = await saveFile(app.filePath, app.fileName, serialise('house'));
       if (!res) return false;
       markSaved(res.path, res.name);
@@ -62,7 +70,11 @@ export async function save(as: boolean): Promise<boolean> {
         : { path: app.filePath, name: app.fileName };
       if (!target) return false;
       const format = /\.json$/i.test(target.path) ? 'house' : 'sdraw';
-      if (format === 'house' && !okToLoseExtras()) return save(true);
+      if (format === 'house') {
+        const choice = await houseFormatChoice();
+        if (choice === 'cancel') return false;
+        if (choice === 'sdraw') return save(true);
+      }
       const res = await desktop.saveFile(target.path, serialise(format));
       app.fileFormat = format;
       markSaved(res.path, res.name);

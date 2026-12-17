@@ -3,7 +3,7 @@ import { app, changed, markSaved, moveSelection, isDirty } from './app';
 import { initCanvas, setSpaceDown, zoomToFit } from './canvas';
 import { initUI, routeToMeasure, TOOL_KEYS } from './ui';
 import { currentTool, setTool, closeTextEditor } from './tools';
-import { run, openPath, openData } from './commands';
+import { run, openPath, openData, confirmDiscard } from './commands';
 import { desktop, isMac } from './platform';
 import { effectiveGrid } from './snap';
 import { offerRestore, startAutosave } from './autosave';
@@ -13,9 +13,8 @@ if (desktop) document.documentElement.classList.add('desktop');
 
 initUI();
 initCanvas();
-// Restore unsaved work from last time, if any (otherwise start a fresh, clean drawing).
-const restored = offerRestore();
-if (!restored) markSaved(null, 'Untitled');
+// Start with a fresh, clean drawing; keep last session's autosaved copy until the user decides.
+markSaved(null, 'Untitled', false);
 setTool('select');
 
 const inField = (t: EventTarget | null) =>
@@ -96,10 +95,11 @@ if (desktop) {
 startAutosave();
 
 requestAnimationFrame(() => {
-  if (restored) changed();
   zoomToFit();
   changed();
   document.getElementById('canvas')?.focus();
+  // Offer back unsaved work from last time, if any.
+  void offerRestore().then(() => document.getElementById('canvas')?.focus());
 });
 
 // Drop a drawing to open it, or a PDF/image/DXF to import it.
@@ -109,8 +109,8 @@ window.addEventListener('drop', async (e) => {
   const f = e.dataTransfer?.files?.[0];
   if (!f) return;
   if (/\.(sdraw|json)$/i.test(f.name)) {
-    if (isDirty() && !confirm(`Discard unsaved changes to “${app.fileName}”?`)) return;
-    openData(await f.text(), null, f.name);
+    const text = await f.text();
+    if (await confirmDiscard()) openData(text, null, f.name);
   } else {
     (await import('./imports')).importData(f.name, await f.arrayBuffer());
   }

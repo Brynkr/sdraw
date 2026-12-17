@@ -7,11 +7,11 @@ import {
   isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, moveWallEnd, OpeningShape, OpeningKind,
   WallShape, openingGeom, clampT, OPENING_LABEL,
 } from './model';
-import { app, ToolName, ShapeInit, addShape, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
+import { app, ToolName, ShapeInit, addShape, addRoom, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
 import { snap, SnapResult, effectiveGrid } from './snap';
 import { formatLen, parseLen } from './units';
 import { boxContains, boxIntersects } from './geom';
-import { toast } from './dialog';
+import { toast, confirmModal } from './dialog';
 import { Joins, captureJoins, followJoins, followerIds } from './joins';
 
 export interface PEvent {
@@ -301,29 +301,27 @@ class PolyTool implements Tool {
     const pts = this.pts;
     this.pts = [];
     if (this.name === 'boundary') {
-      if (pts.length >= 3) {
-        const old = app.doc.shapes.filter((x) => x.type === 'boundary');
-        if (!old.length || confirm('Replace the existing land boundary with this one?')) {
-          mutate(() => {
-            app.doc.shapes = app.doc.shapes.filter((x) => x.type !== 'boundary');
-            const b = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
-            const site = app.doc.layers.find((l) => l.name === 'Site');
-            if (site) b.layer = site.id;
-            app.sel = new Set([b.id]);
-          });
-          setTool('select');
-        }
-      }
+      if (pts.length >= 3) void this.placeBoundary(pts);
     } else if (this.name === 'room') {
-      if (pts.length >= 3) {
-        mutate(() => {
-          const r = addShape({ type: 'room', pts, name: `Room ${app.doc.shapes.filter((x) => x.type === 'room').length + 1}` });
-          const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
-          if (rooms) r.layer = rooms.id;
-        });
-      }
+      if (pts.length >= 3) addRoom(pts);
     } else if (pts.length >= 2) mutate(() => { addShape({ type: 'poly', pts, closed }); });
     changed();
+  }
+  /** There is one land boundary per drawing: a new one replaces the old (after asking). */
+  async placeBoundary(pts: Pt[]) {
+    const old = app.doc.shapes.some((x) => x.type === 'boundary');
+    if (old && !(await confirmModal('Replace land boundary', 'A drawing has one land boundary. Replace the existing one (and its fences) with the one you just drew?', 'Replace'))) {
+      changed();
+      return;
+    }
+    mutate(() => {
+      app.doc.shapes = app.doc.shapes.filter((x) => x.type !== 'boundary');
+      const b = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
+      const site = app.doc.layers.find((l) => l.name === 'Site');
+      if (site) b.layer = site.id;
+      app.sel = new Set([b.id]);
+    });
+    setTool('select');
   }
   key(e: KeyboardEvent) {
     if (e.key === 'Enter' && this.pts.length) { this.finish(false); return true; }

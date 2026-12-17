@@ -7,7 +7,7 @@ export interface Modal {
   actions: HTMLElement;
   close(): void;
   /** Add a button to the action row. */
-  button(label: string, onClick: () => void, opts?: { primary?: boolean; disabled?: boolean }): HTMLButtonElement;
+  button(label: string, onClick: () => void, opts?: { primary?: boolean; danger?: boolean; disabled?: boolean }): HTMLButtonElement;
 }
 
 /** Open a modal with a title. Esc and the Cancel buttons call close(); onClose runs once. */
@@ -46,13 +46,48 @@ export function openModal(title: string, opts: { subtitle?: string; wide?: boole
     button(label, onClick, o = {}) {
       const b = document.createElement('button');
       b.textContent = label;
-      if (o.primary) b.className = 'primary';
+      b.className = [o.primary ? 'primary' : '', o.danger ? 'danger' : ''].filter(Boolean).join(' ');
       b.disabled = !!o.disabled;
       b.addEventListener('click', onClick);
       actions.append(b);
+      // The main button takes the focus, so Enter picks it (and Esc cancels).
+      if (o.primary) queueMicrotask(() => { if (!b.disabled) b.focus({ preventScroll: true }); });
       return b;
     },
   };
+}
+
+export interface Choice<T> { label: string; value: T; primary?: boolean; danger?: boolean }
+
+/**
+ * Ask a question with a few answers (buttons, left to right). Resolves with the chosen value,
+ * or null if the dialog was dismissed with Esc.
+ */
+export function choose<T>(title: string, message: string, choices: Choice<T>[]): Promise<T | null> {
+  return new Promise((resolve) => {
+    let result: T | null = null;
+    const m = openModal(title, { onClose: () => resolve(result) });
+    for (const para of message.split('\n\n')) {
+      const p = document.createElement('p');
+      p.className = 'message';
+      p.textContent = para;
+      m.body.append(p);
+    }
+    for (const c of choices) m.button(c.label, () => { result = c.value; m.close(); }, c);
+  });
+}
+
+/** OK/Cancel question. Resolves true only when the user picks the OK button. */
+export async function confirmModal(title: string, message: string, ok: string, opts: { danger?: boolean } = {}): Promise<boolean> {
+  return !!(await choose(title, message, [
+    { label: 'Cancel', value: false },
+    { label: ok, value: true, primary: true, danger: opts.danger },
+  ]));
+}
+
+/** A message with an OK button (errors in the browser version, etc.). */
+export async function alertModal(title: string, message: string): Promise<void> {
+  await choose(title, message, [{ label: 'OK', value: true, primary: true }]);
 }
 
 /** A short message that fades out by itself (import results etc.). */
