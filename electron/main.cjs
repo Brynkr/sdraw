@@ -171,35 +171,12 @@ function buildMenu() {
     {
       role: 'help',
       submenu: [
-        { label: 'Keyboard Shortcuts', click: () => showShortcuts() },
+        item('Keyboard Shortcuts', 'shortcuts', isMac ? undefined : 'F1', { registerAccelerator: false }),
         ...(isMac ? [] : [{ type: 'separator' }, { label: 'About SDraw', click: () => showAbout() }]),
       ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
-function showShortcuts() {
-  const mod = isMac ? '⌘' : 'Ctrl+';
-  dialog.showMessageBox(win, {
-    type: 'info',
-    title: 'Keyboard shortcuts',
-    message: 'Keyboard shortcuts',
-    detail: [
-      'Tools: V select · H pan · W wall · O door · N window · M room · B land boundary · L line · P polyline · R rectangle · E ellipse · D dimension · T text',
-      'Doors & windows: click a wall; point at either side to choose the swing; Tab flips the hinge; type a distance from the nearer wall end.',
-      'Moving a wall, or dragging its end, stretches the walls joined to it.',
-      'F3: show/hide the 3D view beside the plan · Shift+F3: 3D on its own.',
-      '',
-      'While drawing, just type a length and press Enter — e.g. 3600, 3.6m, 12\'6", or 3600<90 for an angle.',
-      'Rectangles take a size: 3600, 2400.',
-      'Shift: lock to 45° · Alt: no snapping · Tab (dimension): horizontal / vertical / aligned',
-      'Enter or double-click: finish a wall run or polyline · Esc: cancel',
-      '',
-      `Space+drag or middle-drag: pan · Scroll/pinch: zoom · ${mod}0: fit`,
-      `Arrows: nudge by grid (Shift ×10) · ${mod}D: duplicate · Delete: remove`,
-    ].join('\n'),
-  });
 }
 
 function showAbout() {

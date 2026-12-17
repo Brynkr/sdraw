@@ -239,5 +239,6 @@ export async function run(cmd: string) {
     case 'exportHouse': return exportHouse();
     case 'exportGlb': return exportGlb();
     case 'toggleSnap': app.snap.grid = !app.snap.grid; return changed();
+    case 'shortcuts': return (await import('./help')).showShortcuts();
   }
 }

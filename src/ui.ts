@@ -810,6 +810,8 @@ function buildTopbar() {
     btn('3D', 'view3d', 'Show or hide the 3D view (F3)'),
     h('span', { class: 'sep' }),
     btn('Undo', 'undo', `Undo (${MOD}Z)`), btn('Redo', 'redo', `Redo (${MOD}⇧Z)`),
+    h('span', { class: 'sep' }),
+    btn('Shortcuts', 'shortcuts', 'Keyboard shortcuts (?)'),
     h('span', { id: 'doc-name' }),
   );
 }

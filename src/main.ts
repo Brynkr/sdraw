@@ -45,6 +45,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (inField(e.target)) return;
+  if (e.key === '?' || e.key === 'F1') {
+    e.preventDefault();
+    run('shortcuts');
+    return;
+  }
   if (e.key === 'F3') {
     e.preventDefault();
     run(e.shiftKey ? 'view3dOnly' : 'view3d');
