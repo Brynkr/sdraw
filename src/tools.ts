@@ -710,6 +710,13 @@ class OpeningTool implements Tool {
   down(e: PEvent) {
     if (e.button !== 0) return;
     this.locate(e);
+    if (!this.hover) {
+      // Nothing happens off a wall: say why.
+      const what = OPENING_LABEL[this.kind].toLowerCase();
+      const anyWall = app.doc.shapes.some((s) => s.type === 'wall' && isEditable(app.doc, s));
+      toast(anyWall ? `Click on a wall to place a ${what}.` : `${OPENING_LABEL[this.kind]}s go in walls: draw some walls first (W).`, 3000);
+      return;
+    }
     this.place();
   }
   move(e: PEvent) { this.locate(e); changed(); }

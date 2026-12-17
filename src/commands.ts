@@ -11,7 +11,7 @@ import { toSVG, toPNG } from './export';
 import { zoomBy, zoomToFit, zoomActualSize } from './canvas';
 import { setTool, closeTextEditor } from './tools';
 import { desktop, openFile, saveFile, exportFile, askUnsaved, showError } from './platform';
-import { choose } from './dialog';
+import { choose, toast } from './dialog';
 
 const baseName = () => app.fileName.replace(/\.(sdraw|house\.json|json)$/i, '') || 'Untitled';
 
@@ -62,6 +62,7 @@ export async function save(as: boolean): Promise<boolean> {
       const res = await saveFile(app.filePath, app.fileName, serialise('house'));
       if (!res) return false;
       markSaved(res.path, res.name);
+      toast(`Saved “${res.name}”`, 2500);
       return true;
     }
     if (desktop) {
@@ -78,12 +79,14 @@ export async function save(as: boolean): Promise<boolean> {
       const res = await desktop.saveFile(target.path, serialise(format));
       app.fileFormat = format;
       markSaved(res.path, res.name);
+      toast(`Saved “${res.name}”`, 2500);
       return true;
     }
     const res = await saveFile(null, `${baseName()}.sdraw`, serialise('sdraw'));
     if (!res) return false;
     app.fileFormat = 'sdraw';
     markSaved(res.path, res.name);
+    toast(`Saved “${res.name}”`, 2500);
     return true;
   } catch (e) {
     await showError(`Could not save: ${(e as Error).message}`);
@@ -139,13 +142,18 @@ async function openSample(id: string) {
   zoomToFit();
 }
 
+/** Say where an export went (nothing if the user cancelled the save dialog). */
+const exported = (res: { name: string } | null, note = '') => { if (res) toast(`Exported “${res.name}”${note}`, 3000); };
+
 async function exportAs(kind: 'svg' | 'png') {
   closeTextEditor(true);
+  // Plans export the storey being edited.
+  const level = app.doc.levels.length > 1 ? ` (${app.doc.levels.find((l) => l.id === app.doc.activeLevel)?.name})` : '';
   try {
     if (kind === 'svg') {
-      await exportFile(`${baseName()}.svg`, toSVG(app.doc), { name: 'SVG image', extensions: ['svg'] }, 'image/svg+xml');
+      exported(await exportFile(`${baseName()}.svg`, toSVG(app.doc), { name: 'SVG image', extensions: ['svg'] }, 'image/svg+xml'), level);
     } else {
-      await exportFile(`${baseName()}.png`, await toPNG(app.doc, 200), { name: 'PNG image', extensions: ['png'] }, 'image/png');
+      exported(await exportFile(`${baseName()}.png`, await toPNG(app.doc, 200), { name: 'PNG image', extensions: ['png'] }, 'image/png'), level);
     }
   } catch (e) {
     showError(`Export failed: ${(e as Error).message}`);
@@ -170,9 +178,13 @@ export async function setView3d(mode: 'off' | 'split' | 'only') {
 
 async function exportHouse() {
   closeTextEditor(true);
-  const { project } = toHouseProject(app.doc, baseName());
-  await exportFile(`${baseName()}.house.json`, JSON.stringify(project, null, 2),
-    { name: 'HouseRotator project', extensions: ['json'] }, 'application/json');
+  try {
+    const { project } = toHouseProject(app.doc, baseName());
+    exported(await exportFile(`${baseName()}.house.json`, JSON.stringify(project, null, 2),
+      { name: 'HouseRotator project', extensions: ['json'] }, 'application/json'));
+  } catch (e) {
+    showError(`Export failed: ${(e as Error).message}`);
+  }
 }
 
 async function exportGlb() {
@@ -181,7 +193,7 @@ async function exportGlb() {
     const { houseToGLB } = await import('./house3d/viewer');
     const { project, plainOpenings } = toHouseProject(app.doc, baseName());
     const glb = await houseToGLB(project, { showRoof: true, plainOpenings });
-    await exportFile(`${baseName()}.glb`, new Uint8Array(glb), { name: '3D model (glTF binary)', extensions: ['glb'] }, 'model/gltf-binary');
+    exported(await exportFile(`${baseName()}.glb`, new Uint8Array(glb), { name: '3D model (glTF binary)', extensions: ['glb'] }, 'model/gltf-binary'));
   } catch (e) {
     showError(`3D export failed: ${(e as Error).message}`);
   }

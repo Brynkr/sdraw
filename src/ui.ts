@@ -748,7 +748,9 @@ function refreshStatus() {
   m.disabled = !label;
   if (!label) m.value = '';
   m.placeholder = label ? (label === 'Width, height' ? 'e.g. 3600, 2400' : label === 'Length' ? 'e.g. 3600 or 3.6m<90' : label === 'From end' ? 'e.g. 450' : 'e.g. 600') : '';
-  $('hint').textContent = t.hint();
+  const hint = t.hint();
+  $('hint').textContent = hint;
+  $('hint').title = hint; // the whole hint, when the status bar cuts it short
   $('snap-grid').classList.toggle('on', app.snap.grid);
   $('snap-points').classList.toggle('on', app.snap.points);
   $('snap-angles').classList.toggle('on', app.snap.angles);

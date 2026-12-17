@@ -92,7 +92,10 @@ export async function alertModal(title: string, message: string): Promise<void> 
 
 /** A short message that fades out by itself (import results etc.). */
 export function toast(message: string, ms = 5000) {
+  // One at a time: a new message replaces the last.
+  for (const old of document.querySelectorAll('.toast')) old.remove();
   const t = document.createElement('div');
+  t.setAttribute('role', 'status');
   t.className = 'toast';
   t.textContent = message;
   document.body.append(t);

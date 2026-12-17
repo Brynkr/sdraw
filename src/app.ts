@@ -7,6 +7,7 @@ import {
 } from './model';
 import { Units, isImperial } from './units';
 import { captureJoins, followJoins } from './joins';
+import { toast } from './dialog';
 
 export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'room' | 'boundary' | 'calibrate' | 'pan';
 
@@ -422,10 +423,14 @@ export function translateLevel(id: string, dx: number, dy: number) {
 
 /** Move the selection to another storey (doors/windows go with their walls). */
 export function moveSelectionToLevel(levelId: string) {
+  const n = app.sel.size;
   mutate(() => {
     const ids = new Set(app.sel);
     for (const s of app.doc.shapes) if (s.type === 'opening' && ids.has(s.wall)) ids.add(s.id);
     for (const s of app.doc.shapes) if (ids.has(s.id)) s.level = levelId;
     app.sel.clear();
   });
+  // They vanish from this storey's plan, so say where they went.
+  const to = app.doc.levels.find((l) => l.id === levelId)?.name ?? 'another storey';
+  toast(`Moved ${n === 1 ? '1 shape' : `${n} shapes`} to ${to}. Click the storey in the Storeys list to see ${n === 1 ? 'it' : 'them'}.`);
 }
