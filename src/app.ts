@@ -274,6 +274,8 @@ function insertCopies(src: Shape[], offset: Pt) {
   app.sel = moving;
 }
 
+export const hasClipboard = () => clipboard.length > 0;
+
 export function paste() {
   if (!clipboard.length) return;
   pasteCount++;

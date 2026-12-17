@@ -1,6 +1,7 @@
 import './style.css';
 import { app, changed, markSaved, moveSelection, isDirty } from './app';
-import { initCanvas, setSpaceDown, zoomToFit } from './canvas';
+import { initCanvas, setSpaceDown, zoomToFit, onContextMenu } from './canvas';
+import { openCanvasMenu } from './contextmenu';
 import { initUI, routeToMeasure, TOOL_KEYS } from './ui';
 import { currentTool, setTool, closeTextEditor } from './tools';
 import { run, openPath, openData, confirmDiscard } from './commands';
@@ -13,6 +14,7 @@ if (desktop) document.documentElement.classList.add('desktop');
 
 initUI();
 initCanvas();
+onContextMenu(openCanvasMenu);
 // Start with a fresh, clean drawing; keep last session's autosaved copy until the user decides.
 markSaved(null, 'Untitled', false);
 setTool('select');

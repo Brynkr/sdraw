@@ -47,6 +47,8 @@ export interface Tool {
   key(e: KeyboardEvent): boolean;
   /** Abort whatever is in progress. Returns true if there was something to abort. */
   cancel(): boolean;
+  /** Right-click while drawing: finish (or drop) what is in progress. Returns false when idle. */
+  rightClick?(): boolean;
   draw(o: Overlay): void;
   /** What the measurement box accepts right now, or null when it doesn't apply. */
   measure(): string | null;
@@ -141,6 +143,11 @@ class SegmentTool implements Tool {
   key(e: KeyboardEvent) {
     if (e.key === 'Enter' && this.start) { this.finish(); return true; }
     return false;
+  }
+  rightClick() {
+    if (!this.start) return false;
+    if (this.name === 'wall') this.finish(); else this.cancel();
+    return true;
   }
   cancel() {
     const had = !!this.start;
@@ -247,6 +254,7 @@ class BoxTool implements Tool {
     changed();
     return had;
   }
+  rightClick() { return this.cancel(); }
   draw(o: Overlay) {
     const c = this.cur;
     if (this.start && c) {
@@ -327,6 +335,11 @@ class PolyTool implements Tool {
     if (e.key === 'Enter' && this.pts.length) { this.finish(false); return true; }
     if (e.key === 'Backspace' && this.pts.length) { this.pts.pop(); changed(); return true; }
     return false;
+  }
+  rightClick() {
+    if (!this.pts.length) return false;
+    if (this.pts.length >= (this.name === 'poly' ? 2 : 3)) this.finish(false); else this.cancel();
+    return true;
   }
   cancel() {
     const had = this.pts.length > 0;
@@ -554,6 +567,7 @@ class DimTool implements Tool {
     changed();
     return had;
   }
+  rightClick() { return this.cancel(); }
   draw(o: Overlay) {
     const t = this.temp();
     if (t) o.shape(t);
@@ -879,6 +893,7 @@ class SelectTool implements Tool {
   }
 
   key() { return false; }
+  rightClick() { return !!this.drag && this.cancel(); }
   cancel() {
     const d = this.drag;
     this.drag = null;
@@ -939,6 +954,7 @@ class CalibrateTool implements Tool {
     changed();
     return had;
   }
+  rightClick() { return this.cancel(); }
   draw(o: Overlay) {
     const a = this.p1, b = this.p2 ?? this.cur;
     if (a) o.handle(a);
@@ -1005,6 +1021,9 @@ export const tools: Record<ToolName, Tool> = {
 };
 
 export const currentTool = () => tools[app.tool];
+
+/** Topmost editable shape at a model point (what a click with the Select tool would pick). */
+export const shapeAt = (p: Pt) => (tools.select as SelectTool).hitShape(p);
 
 export function setTool(name: ToolName) {
   closeTextEditor(true);

@@ -19,6 +19,9 @@ export const setSpaceDown = (v: boolean) => {
   updateCursor();
 };
 export const onCursorMove = (f: (p: Pt | null) => void) => { cursorListener = f; };
+let contextMenuHandler: ((e: PEvent, client: Pt) => void) | null = null;
+/** What a right-click on the canvas does when no tool is busy (the context menu). */
+export const onContextMenu = (f: (e: PEvent, client: Pt) => void) => { contextMenuHandler = f; };
 
 export const toScreen = (p: Pt): Pt => ({ x: p.x * app.view.z + app.view.tx, y: p.y * app.view.z + app.view.ty });
 export const toModel = (s: Pt): Pt => ({ x: (s.x - app.view.tx) / app.view.z, y: (s.y - app.view.ty) / app.view.z });
@@ -400,7 +403,13 @@ export function initCanvas() {
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => cursorListener?.(null));
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (panning) return;
+    // Right-click finishes (or drops) what a tool is drawing; otherwise it opens the menu.
+    if (currentTool().rightClick?.()) { redraw(); return; }
+    contextMenuHandler?.(pevent(e), { x: e.clientX, y: e.clientY });
+  });
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
   canvas.addEventListener('wheel', (e) => {
