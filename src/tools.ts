@@ -5,14 +5,15 @@ import { Pt, add, sub, mul, dot, dist, norm, angleDeg, dirFromDeg, Box } from '.
 import {
   Shape, DimShape, TextShape, Anchor, DimMode, handles, hitTest, bounds, setKeyPoint, moveShape, nearestSeg,
   isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, moveWallEnd, OpeningShape, OpeningKind,
-  WallShape, openingGeom, clampT, OPENING_LABEL,
+  WallShape, RoomShape, openingGeom, clampT, OPENING_LABEL, isVisible, polyArea,
 } from './model';
 import { app, ToolName, ShapeInit, addShape, addRoom, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
 import { snap, SnapResult, effectiveGrid } from './snap';
 import { formatLen, parseLen } from './units';
-import { boxContains, boxIntersects } from './geom';
+import { boxContains, boxIntersects, pointInPoly } from './geom';
 import { toast, confirmModal } from './dialog';
 import { Joins, captureJoins, followJoins, followerIds } from './joins';
+import { enclosedAreas, areaAt } from './roomdetect';
 
 export interface PEvent {
   /** Model point under the cursor. */
@@ -290,11 +291,46 @@ class PolyTool implements Tool {
   constructor(public name: 'poly' | 'room' | 'boundary' = 'poly') {}
   pts: Pt[] = [];
   cur: SnapResult | null = null;
+  /** Room tool: the space enclosed by walls under the cursor (one click makes it a room). */
+  area: Pt[] | null = null;
+  /** ...and the room already drawn there, if there is one. */
+  existing: RoomShape | null = null;
+  private faces: { key: string; faces: Pt[][] } | null = null;
 
   last() { return this.pts[this.pts.length - 1]; }
+
+  /** Room tool, before the first corner: the walls' enclosed space at p, unless p snaps to a point. */
+  areaAt(p: Pt, r: SnapResult): Pt[] | null {
+    if (this.name !== 'room' || this.pts.length || r.ref || r.kind === 'intersection') return null;
+    const walls = app.doc.shapes.filter((x): x is WallShape => x.type === 'wall' && isVisible(app.doc, x));
+    const key = JSON.stringify(walls.map((w) => [w.a, w.b]));
+    if (this.faces?.key !== key) this.faces = { key, faces: enclosedAreas(walls) };
+    return areaAt(this.faces.faces, p);
+  }
+
+  /** A room already drawn over this enclosed space, if any. */
+  existingRoom(area: Pt[], at: Pt): RoomShape | null {
+    const a = polyArea(area);
+    const r = app.doc.shapes.find((x) => x.type === 'room' && isVisible(app.doc, x) && pointInPoly(at, x.pts)
+      && Math.abs(polyArea(x.pts) - a) < a * 0.01);
+    return r?.type === 'room' ? r : null;
+  }
+
+  /** Make a room of an enclosed space (or select the room that's already there). */
+  roomFromArea(area: Pt[], at: Pt) {
+    const existing = this.existingRoom(area, at);
+    if (existing) select([existing.id]);
+    else addRoom(area);
+  }
+
   down(e: PEvent) {
     if (e.button !== 0) return;
     const r = snapAt(e, this.last());
+    const area = this.areaAt(e.p, r);
+    if (area) {
+      this.area = this.existing = null;
+      return this.roomFromArea(area, e.p);
+    }
     if (this.pts.length >= 3 && dist(r.p, this.pts[0]) * app.view.z < 10) return this.finish(true);
     if (!this.pts.length || dist(r.p, this.last()) > 0.01) this.pts.push(r.p);
     if (e.clicks >= 2) return this.finish(false);
@@ -302,6 +338,9 @@ class PolyTool implements Tool {
   }
   move(e: PEvent) {
     this.cur = snapAt(e, this.last());
+    this.area = this.areaAt(e.p, this.cur);
+    this.existing = this.area && this.existingRoom(this.area, e.p);
+    setHint(this.hint());
     redraw();
   }
   up() {}
@@ -345,11 +384,22 @@ class PolyTool implements Tool {
     const had = this.pts.length > 0;
     this.pts = [];
     this.cur = null;
+    this.area = this.existing = null;
     changed();
     return had;
   }
   draw(o: Overlay) {
     const c = this.cur;
+    if (this.area && c) {
+      const existing = this.existing;
+      if (existing) {
+        o.highlight(existing, 'rgba(10,132,255,0.6)');
+        o.label(c.p, `${existing.name} is already a room`);
+      } else {
+        o.shape({ type: 'room', id: '_', layer: '', level: app.doc.activeLevel, style: { ...app.styles.room, fill: 'rgba(10,132,255,0.12)' }, pts: this.area, name: 'New room' });
+      }
+      return;
+    }
     if (this.pts.length && c) {
       const pts = [...this.pts, c.p];
       o.shape({ type: 'poly', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.poly, pts, closed: false });
@@ -375,9 +425,10 @@ class PolyTool implements Tool {
         : 'Click the first corner of the land boundary. Fences are set per side afterwards.';
     }
     if (this.name === 'room') {
-      return this.pts.length
-        ? 'Click each corner of the room (snap to the wall corners). Enter, double-click or clicking the first corner finishes it.'
-        : 'Click the first corner of a room. Rooms get a name, an area and a floor in 3D.';
+      if (this.pts.length) return 'Click each corner of the room (snap to the wall corners). Enter, double-click or clicking the first corner finishes it.';
+      if (this.existing) return `This space is already a room (“${this.existing.name}”); click to select it. Click inside another space, or click corners to draw one.`;
+      if (this.area) return 'Click to make this space a room. Rooms get a name, an area and a floor in 3D.';
+      return 'Click inside walls to make a room of the space they enclose, or click its corners one by one.';
     }
     return this.pts.length
       ? 'Click to add points, or type a length. Click the first point to close; double-click or Enter to finish; Backspace removes a point.'
