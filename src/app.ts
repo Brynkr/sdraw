@@ -73,16 +73,34 @@ const redoStack: string[] = [];
 const MAX_UNDO = 300;
 let pending: string | null = null;
 
+/**
+ * Underlay images (often megabytes each) never change once added, so snapshots of the drawing
+ * refer to them by a key instead of copying them: undo stays fast and doesn't eat memory.
+ */
+const images = new Map<string, string>();
+const IMAGE_REF = '@sdraw-image:';
+function snapshot(d: unknown): string {
+  return JSON.stringify(d, function (this: { id?: string }, k, v) {
+    if (k !== 'dataUrl' || typeof v !== 'string' || v.length < 1024) return v;
+    const ref = `${IMAGE_REF}${this.id}:${v.length}`;
+    if (!images.has(ref)) images.set(ref, v);
+    return ref;
+  });
+}
+function restore(json: string): Doc {
+  return JSON.parse(json, (k, v) => (k === 'dataUrl' && typeof v === 'string' && v.startsWith(IMAGE_REF) ? images.get(v) ?? '' : v));
+}
+
 /** Snapshot before a change. Pair with commit() (or cancel()). */
 export function begin() {
-  if (pending === null) pending = JSON.stringify(app.doc);
+  if (pending === null) pending = snapshot(app.doc);
 }
 export function commit() {
   syncDims(app.doc);
   if (pending === null) return changed();
   const before = pending;
   pending = null;
-  if (JSON.stringify(app.doc) !== before) {
+  if (snapshot(app.doc) !== before) {
     undoStack.push(before);
     if (undoStack.length > MAX_UNDO) undoStack.shift();
     redoStack.length = 0;
@@ -91,7 +109,7 @@ export function commit() {
 }
 export function cancel() {
   if (pending !== null) {
-    app.doc = JSON.parse(pending);
+    app.doc = restore(pending);
     pending = null;
     changed();
   }
@@ -107,16 +125,16 @@ export const canRedo = () => redoStack.length > 0;
 export function undo() {
   const prev = undoStack.pop();
   if (!prev) return;
-  redoStack.push(JSON.stringify(app.doc));
-  app.doc = JSON.parse(prev);
+  redoStack.push(snapshot(app.doc));
+  app.doc = restore(prev);
   pruneSelection();
   changed();
 }
 export function redo() {
   const next = redoStack.pop();
   if (!next) return;
-  undoStack.push(JSON.stringify(app.doc));
-  app.doc = JSON.parse(next);
+  undoStack.push(snapshot(app.doc));
+  app.doc = restore(next);
   pruneSelection();
   changed();
 }
@@ -127,7 +145,7 @@ function pruneSelection() {
 }
 
 /** The document's content for "unsaved changes" checks; which storey/layer is active doesn't count. */
-const contentKey = (d: Doc) => JSON.stringify({ ...d, activeLayer: undefined, activeLevel: undefined });
+const contentKey = (d: Doc) => snapshot({ ...d, activeLayer: undefined, activeLevel: undefined });
 /** An untitled drawing with nothing in it has nothing to lose, whatever its settings. */
 const isBlank = () => app.filePath === null && !app.doc.shapes.length && !app.doc.underlays.length;
 export const isDirty = () => !isBlank() && contentKey(app.doc) !== app.savedSnapshot;
@@ -146,6 +164,7 @@ export function loadDoc(doc: Doc, path: string | null, name: string) {
   app.sel.clear();
   undoStack.length = 0;
   redoStack.length = 0;
+  images.clear();
   pending = null;
   setUnitDefaults(doc.units);
   markSaved(path, name);
