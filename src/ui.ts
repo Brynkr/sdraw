@@ -766,6 +766,8 @@ function buildStatus() {
   }
   $('show-grid').onclick = () => run('toggleGrid');
   $('zoom-fit').onclick = () => run('zoomFit');
+  $('zoom-in').onclick = () => run('zoomIn');
+  $('zoom-out').onclick = () => run('zoomOut');
   onCursorMove((p) => {
     $('coords').textContent = p ? `X ${formatLen(p.x, u())}   Y ${formatLen(p.y, u())}` : '';
   });
@@ -794,16 +796,15 @@ function refreshStatus() {
   const hint = t.hint();
   $('hint').textContent = hint;
   $('hint').title = hint; // the whole hint, when the status bar cuts it short
-  $('snap-grid').classList.toggle('on', app.snap.grid);
-  $('snap-points').classList.toggle('on', app.snap.points);
-  $('snap-angles').classList.toggle('on', app.snap.angles);
-  $('show-grid').classList.toggle('on', app.showGrid);
+  for (const [id, on] of [['snap-grid', app.snap.grid], ['snap-points', app.snap.points], ['snap-angles', app.snap.angles], ['show-grid', app.showGrid]] as const) {
+    $(id).classList.toggle('on', on);
+    $(id).setAttribute('aria-pressed', String(on));
+  }
   const actual = (96 / 25.4) / app.doc.scale;
   $('zoom').textContent = `${Math.round((app.view.z / actual) * 100)}%`;
-  $('zoom').title = `Zoom relative to printed size at 1:${app.doc.scale}`;
+  $('zoom-fit').title = `Zoom to fit (${$('zoom').textContent} of printed size at 1:${app.doc.scale})`;
   $('scale').textContent = `1:${app.doc.scale}`;
   $('active-layer').textContent = `${activeLevelOf(app.doc).name} · ${activeLayer().name}`;
-  $('active-layer').title = 'Storey · layer that new shapes go on';
 }
 
 // ---------------------------------------------------------------- empty drawing: how to start

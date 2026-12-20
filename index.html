@@ -45,16 +45,20 @@
         <span id="hint"></span>
         <span class="spacer"></span>
         <span id="coords"></span>
-        <span class="group">
-          <button id="snap-grid" class="toggle" title="Snap to grid">Grid snap</button>
+        <span class="segmented" role="group" aria-label="Snapping">
+          <span class="seg-label">Snap</span>
+          <button id="snap-grid" class="toggle" title="Snap to the grid">Grid</button>
           <button id="snap-points" class="toggle" title="Snap to points and alignment">Points</button>
-          <button id="snap-angles" class="toggle" title="Snap to 15° angles (hold Shift for 45°, Alt to disable all snapping)">Angles</button>
-          <button id="show-grid" class="toggle" title="Show grid">Show grid</button>
+          <button id="snap-angles" class="toggle" title="Snap to 15° angles (hold Shift for 45°, Alt to turn all snapping off)">Angles</button>
         </span>
-        <span class="group">
-          <span id="active-layer" title="Active layer"></span>
-          <span id="scale" title="Drawing scale"></span>
+        <button id="show-grid" class="toggle icon-btn" title="Show grid" aria-label="Show grid"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h11v11h-11zM6.2 2.5v11M9.8 2.5v11M2.5 6.2h11M2.5 9.8h11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+        <span class="status-sep"></span>
+        <span id="active-layer" title="Storey · layer that new shapes go on"></span>
+        <span id="scale" title="Drawing scale"></span>
+        <span class="zoom-group" role="group" aria-label="Zoom">
+          <button id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
           <button id="zoom-fit" title="Zoom to fit"><span id="zoom"></span></button>
+          <button id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
         </span>
       </footer>
     </div>
