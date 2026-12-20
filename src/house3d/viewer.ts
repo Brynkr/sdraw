@@ -3,8 +3,8 @@
 
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, BoxGeometry, BufferGeometry, Float32BufferAttribute,
-  MeshStandardMaterial, DoubleSide, HemisphereLight, DirectionalLight, PlaneGeometry, GridHelper, Color, Fog,
-  PCFSoftShadowMap, Vector3, Vector2, Raycaster, Material as ThreeMaterial, SRGBColorSpace, ACESFilmicToneMapping,
+  MeshStandardMaterial, DoubleSide, HemisphereLight, DirectionalLight, PlaneGeometry, GridHelper, Fog,
+  PCFSoftShadowMap, Vector3, Vector2, Raycaster, Material as ThreeMaterial, SRGBColorSpace, ACESFilmicToneMapping, CanvasTexture,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
@@ -20,7 +20,25 @@ import {
   type SceneBounds, type V3, type ViewPreset, type FootBox,
 } from './cameraMath';
 
-const SKY = '#cfe3f2';
+/** Sky: deeper blue overhead, pale toward the horizon (where the fog matches it). */
+const SKY_TOP = '#9cc3e6';
+const SKY_HORIZON = '#e4edf3';
+
+function skyTexture() {
+  const c = document.createElement('canvas');
+  c.width = 2;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, SKY_TOP);
+  grad.addColorStop(0.75, SKY_HORIZON);
+  grad.addColorStop(1, SKY_HORIZON);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 2, 256);
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
 const EYE = 1.6; // walk mode: eye height (m), body radius, speeds (m/s)
 const RADIUS = 0.25;
 const WALK = 2.5;
@@ -269,8 +287,8 @@ export class HouseViewer {
     this.renderer.toneMapping = ACESFilmicToneMapping;
     container.appendChild(this.renderer.domElement);
 
-    this.scene.background = new Color(SKY);
-    this.scene.fog = new Fog(SKY, 80, 400);
+    this.scene.background = skyTexture();
+    this.scene.fog = new Fog(SKY_HORIZON, 80, 400);
     this.scene.add(new HemisphereLight('#dbeeff', '#7a8a6a', 0.9));
     this.sun = new DirectionalLight('#ffffff', 2.2);
     this.sun.castShadow = true;
@@ -287,7 +305,7 @@ export class HouseViewer {
     const grid = new GridHelper(200, 200, '#5f7a52', '#7e9570');
     grid.position.y = -0.01;
     (grid.material as ThreeMaterial).transparent = true;
-    (grid.material as ThreeMaterial).opacity = 0.35;
+    (grid.material as ThreeMaterial).opacity = 0.2;
     this.scene.add(grid);
     this.house.name = 'house';
     this.scene.add(this.house);
