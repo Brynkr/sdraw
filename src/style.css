@@ -127,24 +127,24 @@ button:disabled { opacity: .5; }
 
 /* Text fields and selects */
 .field input[type=text], .field input[type=number], .field select, .field textarea,
-#welcome .units select, #topbar select, .modal-body input:not([type=checkbox]):not([type=range]), .modal-body select {
+#welcome .units select, .modal-body input:not([type=checkbox]):not([type=range]), .modal-body select {
   width: 100%; min-width: 0; height: var(--ctl-h); padding: 0 7px;
   border: 1px solid var(--input-border); border-radius: var(--r); background: var(--input-bg);
   font-variant-numeric: tabular-nums;
 }
 .field textarea { height: auto; padding: 5px 7px; resize: vertical; line-height: 1.35; }
-.field select, #welcome .units select, #topbar select, .modal-body select, .view3d-bar select {
+.field select, #welcome .units select, .modal-body select, .view3d-bar select {
   appearance: none; -webkit-appearance: none; padding-right: 24px; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%2366666d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 8px center;
 }
 @media (prefers-color-scheme: dark) {
-  .field select, #welcome .units select, #topbar select, .modal-body select, .view3d-bar select {
+  .field select, #welcome .units select, .modal-body select, .view3d-bar select {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%23a3a3ab' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 .field input:focus, .field select:focus, .field textarea:focus, #measure:focus, #welcome .units select:focus,
-.modal-body input:focus, .modal-body select:focus, #topbar select:focus, .layer .rename:focus {
+.modal-body input:focus, .modal-body select:focus, .layer .rename:focus {
   outline: none; border-color: var(--accent); box-shadow: var(--focus-ring);
 }
 input.bad, input.bad:focus { border-color: var(--danger) !important; background: var(--danger-soft) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent) !important; }
@@ -163,11 +163,16 @@ kbd {
 }
 
 /* ------------------------------------------------------------------ top bar (browser only — the desktop app uses the native menu) */
-#topbar { display: flex; align-items: center; gap: var(--s2); padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--panel); min-width: 0; }
-#topbar .brand { margin-right: var(--s4); font-weight: 650; letter-spacing: -.01em; }
+#topbar { display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 var(--s4) 0 var(--s5); border-bottom: 1px solid var(--border); background: var(--panel); min-width: 0; flex: none; }
+#topbar .brand { margin-right: var(--s3); font-weight: 650; letter-spacing: -.01em; }
 #topbar .sep { width: 1px; height: 18px; background: var(--separator); margin: 0 var(--s3); flex: none; }
-#topbar #doc-name { margin-left: auto; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-left: var(--s4); }
-#topbar select { width: auto; }
+#topbar #doc-name { margin-left: auto; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding: 0 var(--s4); }
+#topbar button { border-color: transparent; background: none; box-shadow: none; padding: 0 9px; flex: none; }
+#topbar button:hover:not(:disabled) { background: var(--hover); }
+#topbar button:active:not(:disabled) { background: var(--pressed); }
+#topbar .menu-btn .chev { width: 5px; height: 5px; margin: -3px 0 0 3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); opacity: .6; }
+#topbar .help-btn { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--border-strong); font-weight: 600; color: var(--text-2); }
+@media (max-width: 1000px) { #topbar .brand, #topbar .brand + .sep { display: none; } }
 
 /* ------------------------------------------------------------------ tool palette */
 #toolbar { width: 48px; flex: none; padding: var(--s4) 6px; display: flex; flex-direction: column; gap: var(--s3); border-right: 1px solid var(--border); background: var(--panel); overflow-y: auto; scrollbar-width: none; }
@@ -357,6 +362,7 @@ dialog.modal > .note { margin: 0; }
 .modal-actions:empty { display: none; }
 .modal-actions button { min-width: 80px; height: 28px; padding: 0 14px; }
 .modal-body .message { margin: 0 0 var(--s4); line-height: 1.5; white-space: pre-line; }
+.modal-body .buttons select { width: auto; flex: 1 1 160px; }
 .check-list { max-height: 180px; overflow: auto; border: 1px solid var(--input-border); border-radius: var(--r-lg); padding: var(--s3) var(--s4); background: var(--input-bg); }
 .check-list .check { margin: 3px 0; }
 .progress { height: 6px; border-radius: 3px; background: var(--separator); overflow: hidden; margin: 10px 0; }

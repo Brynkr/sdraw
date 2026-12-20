@@ -14,6 +14,7 @@ import { run } from './commands';
 import { onCursorMove } from './canvas';
 import { desktop, isDesktop, MOD } from './platform';
 import { choose, confirmModal } from './dialog';
+import { showMenu, type MenuItem } from './contextmenu';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -872,23 +873,38 @@ function buildTopbar() {
   const bar = $('topbar');
   if (isDesktop) { bar.remove(); return; }
   const btn = (label: string, cmd: string, title: string) => h('button', { onclick: () => run(cmd), title }, label);
+  /** A button that drops down a short menu (the browser has no native menu bar). */
+  const menuBtn = (label: string, title: string, items: () => MenuItem[]) => {
+    const b = h('button', { class: 'menu-btn', title, 'aria-haspopup': 'menu' }, label, h('span', { class: 'chev', 'aria-hidden': 'true' }));
+    b.addEventListener('click', () => {
+      const r = b.getBoundingClientRect();
+      showMenu({ x: r.left, y: r.bottom + 4 }, items());
+    });
+    return b;
+  };
   bar.append(
     h('strong', { class: 'brand' }, 'SDraw'),
-    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open an .sdraw drawing or HouseRotator .house.json (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
-    h('select', {
-      title: 'Open one of the sample houses',
-      onchange: (e: Event) => { const el = e.target as HTMLSelectElement; if (el.value) run(`sample:${el.value}`); el.value = ''; },
-    }, h('option', { value: '' }, 'Samples…'), h('option', { value: 'bungalow' }, 'Bungalow'), h('option', { value: 'family-house' }, 'Family house')),
-    btn('Import…', 'importAny', 'Import a PDF plan (auto-detect), an image to trace, or a DXF drawing'),
-    btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
-    btn('Export .house.json', 'exportHouse', 'Export for HouseRotator'), btn('Export GLB', 'exportGlb', 'Export 3D model (GLB)'),
     h('span', { class: 'sep' }),
-    btn('3D', 'view3d', 'Show or hide the 3D view (F3)'),
+    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open an .sdraw drawing or HouseRotator .house.json (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    menuBtn('Samples', 'Open one of the sample houses', () => [
+      { label: 'Bungalow', action: () => run('sample:bungalow') },
+      { label: 'Two-storey family house', action: () => run('sample:family-house') },
+    ]),
+    h('span', { class: 'sep' }),
+    btn('Import…', 'importAny', 'Import a PDF plan (auto-detect), an image to trace, or a DXF drawing'),
+    menuBtn('Export', 'Export the drawing', () => [
+      { label: 'SVG image of the plan', action: () => run('exportSvg') },
+      { label: 'PNG image of the plan', action: () => run('exportPng') },
+      'sep',
+      { label: 'HouseRotator project (.house.json)', action: () => run('exportHouse') },
+      { label: '3D model (.glb)', action: () => run('exportGlb') },
+    ]),
     h('span', { class: 'sep' }),
     btn('Undo', 'undo', `Undo (${MOD}Z)`), btn('Redo', 'redo', `Redo (${MOD}⇧Z)`),
     h('span', { class: 'sep' }),
-    btn('Shortcuts', 'shortcuts', 'Keyboard shortcuts (?)'),
+    btn('3D view', 'view3d', 'Show or hide the 3D view (F3)'),
     h('span', { id: 'doc-name' }),
+    h('button', { class: 'help-btn', onclick: () => run('shortcuts'), title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?'),
   );
 }
 
