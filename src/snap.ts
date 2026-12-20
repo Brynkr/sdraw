@@ -1,10 +1,10 @@
 // Snapping: key points, intersections, alignment, angles and grid.
 
-import { Pt, add, sub, mul, dot, dist, angleDeg, dirFromDeg, distToSeg, segIntersect } from './geom';
-import { keyPoints, segments, isVisible, layerShown, levelBelow, Seg, KeyPt } from './model';
+import { Pt, add, sub, mul, dot, dist, angleDeg, dirFromDeg, distToSeg, segIntersect, closestOnSeg } from './geom';
+import { keyPoints, segments, isVisible, layerShown, levelBelow, Seg, KeyPt, WallShape } from './model';
 import { app } from './app';
 
-export type SnapKind = 'end' | 'mid' | 'center' | 'corner' | 'quad' | 'origin' | 'intersection' | 'angle' | 'align' | 'grid' | 'none';
+export type SnapKind = 'end' | 'mid' | 'center' | 'corner' | 'quad' | 'origin' | 'intersection' | 'on' | 'angle' | 'align' | 'grid' | 'none';
 
 export interface SnapResult {
   p: Pt;
@@ -25,6 +25,8 @@ export interface SnapOpts {
   constrain?: boolean;
   /** Alt held: no snapping at all. */
   free?: boolean;
+  /** Don't snap onto wall centrelines (shapes and text, which sit against a wall's face instead). */
+  noWall?: boolean;
 }
 
 const LABEL: Partial<Record<SnapKind, string>> = {
@@ -86,6 +88,11 @@ export function snap(raw: Pt, o: SnapOpts = {}): SnapResult {
 
   const g = effectiveGrid(view.z);
   const guides: [Pt, Pt][] = [];
+  // A wall centreline under the cursor: points can land on it (a wall starting or ending in the
+  // middle of another makes a T, which stays joined and closes rooms).
+  const wallUnder = opts.points && !o.noWall
+    ? shapes.find((s): s is WallShape => s.type === 'wall' && s.level === doc.activeLevel && distToSeg(raw, s.a, s.b) < tol)
+    : undefined;
 
   // 2. Alignment with other points (horizontal/vertical inference).
   let ax: Pt | null = null, ay: Pt | null = null;
@@ -114,7 +121,13 @@ export function snap(raw: Pt, o: SnapOpts = {}): SnapResult {
       const viaX = ax && Math.abs(d.x) > 1e-6 ? add(o.anchor, mul(d, (ax.x - o.anchor.x) / d.x)) : null;
       const viaY = ay && Math.abs(d.y) > 1e-6 ? add(o.anchor, mul(d, (ay.y - o.anchor.y) / d.y)) : null;
       const pick = [viaX, viaY].filter((q): q is Pt => !!q && dist(q, raw) < tol).sort((a, b) => dist(a, raw) - dist(b, raw))[0];
-      if (pick) {
+      // Where the ray meets a wall's centreline, land on the wall.
+      const onWall = wallUnder ? rayHitsLine(o.anchor, d, wallUnder.a, wallUnder.b) : null;
+      if (onWall && dist(onWall, raw) < tol) {
+        p = onWall;
+        kind = 'on';
+        t = dot(sub(p, o.anchor), d);
+      } else if (pick) {
         p = pick;
         kind = 'align';
         const src = pick === viaX ? ax! : ay!;
@@ -124,7 +137,7 @@ export function snap(raw: Pt, o: SnapOpts = {}): SnapResult {
         p = add(o.anchor, mul(d, t));
       }
       guides.push([o.anchor, add(o.anchor, mul(d, Math.max(t, 0) + 1e6 / view.z))]);
-      return { p, kind, guides, label: `${Math.round(snapped) % 360}°` };
+      return { p, kind, guides, label: kind === 'on' ? `${Math.round(snapped) % 360}° · On wall` : `${Math.round(snapped) % 360}°` };
     }
   }
 
@@ -135,5 +148,21 @@ export function snap(raw: Pt, o: SnapOpts = {}): SnapResult {
   if (ay) { p.y = ay.y; kind = 'align'; } else if (opts.grid) { p.y = roundTo(raw.y, g); if (kind === 'none') kind = 'grid'; }
   if (ax) guides.push([ax, p]);
   if (ay) guides.push([ay, p]);
+  // 5. Onto a wall's centreline, keeping the grid or alignment along it where possible.
+  if (wallUnder) {
+    const q = closestOnSeg(p, wallUnder.a, wallUnder.b);
+    const r = dist(q, raw) < tol ? q : closestOnSeg(raw, wallUnder.a, wallUnder.b);
+    return { p: r, kind: 'on', guides: r === q ? guides : [], label: 'On wall' };
+  }
   return { p, kind, guides };
+}
+
+/** Where a ray from `from` in direction d crosses the line through a and b (ahead of `from` only). */
+function rayHitsLine(from: Pt, d: Pt, a: Pt, b: Pt): Pt | null {
+  const ab = sub(b, a);
+  const den = d.x * ab.y - d.y * ab.x;
+  if (Math.abs(den) < 1e-9 * Math.hypot(ab.x, ab.y)) return null;
+  const af = sub(a, from);
+  const t = (af.x * ab.y - af.y * ab.x) / den;
+  return t > 0 ? add(from, mul(d, t)) : null;
 }

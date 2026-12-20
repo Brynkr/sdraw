@@ -4,16 +4,16 @@
 import { Pt, add, sub, mul, dot, dist, norm, angleDeg, dirFromDeg, Box } from './geom';
 import {
   Shape, DimShape, TextShape, Anchor, DimMode, handles, hitTest, bounds, setKeyPoint, moveShape, nearestSeg,
-  isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, wallEndsAt, moveWallEnd, OpeningShape, OpeningKind,
-  WallShape, openingGeom, clampT, OPENING_LABEL,
+  isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, moveWallEnd, OpeningShape, OpeningKind,
+  WallShape, RoomShape, openingGeom, clampT, OPENING_LABEL, isVisible, polyArea,
 } from './model';
-import { app, ToolName, ShapeInit, addShape, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
+import { app, ToolName, ShapeInit, addShape, addRoom, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
 import { snap, SnapResult, effectiveGrid } from './snap';
 import { formatLen, parseLen } from './units';
-import { boxContains, boxIntersects } from './geom';
-import { toast } from './dialog';
-
-type WallEnd = { id: string; key: 'a' | 'b' };
+import { boxContains, boxIntersects, pointInPoly } from './geom';
+import { toast, confirmModal } from './dialog';
+import { Joins, captureJoins, followJoins, followerIds } from './joins';
+import { enclosedAreas, areaAt } from './roomdetect';
 
 export interface PEvent {
   /** Model point under the cursor. */
@@ -48,6 +48,8 @@ export interface Tool {
   key(e: KeyboardEvent): boolean;
   /** Abort whatever is in progress. Returns true if there was something to abort. */
   cancel(): boolean;
+  /** Right-click while drawing: finish (or drop) what is in progress. Returns false when idle. */
+  rightClick?(): boolean;
   draw(o: Overlay): void;
   /** What the measurement box accepts right now, or null when it doesn't apply. */
   measure(): string | null;
@@ -143,6 +145,11 @@ class SegmentTool implements Tool {
     if (e.key === 'Enter' && this.start) { this.finish(); return true; }
     return false;
   }
+  rightClick() {
+    if (!this.start) return false;
+    if (this.name === 'wall') this.finish(); else this.cancel();
+    return true;
+  }
   cancel() {
     const had = !!this.start;
     this.start = this.chainStart = null;
@@ -197,7 +204,7 @@ class BoxTool implements Tool {
     return { x: this.start.x + Math.sign(dx || 1) * m, y: this.start.y + Math.sign(dy || 1) * m };
   }
   snapFree(e: PEvent) {
-    return snap(e.p, { free: e.alt });
+    return snap(e.p, { free: e.alt, noWall: true });
   }
   down(e: PEvent) {
     if (e.button !== 0) return;
@@ -248,6 +255,7 @@ class BoxTool implements Tool {
     changed();
     return had;
   }
+  rightClick() { return this.cancel(); }
   draw(o: Overlay) {
     const c = this.cur;
     if (this.start && c) {
@@ -283,11 +291,46 @@ class PolyTool implements Tool {
   constructor(public name: 'poly' | 'room' | 'boundary' = 'poly') {}
   pts: Pt[] = [];
   cur: SnapResult | null = null;
+  /** Room tool: the space enclosed by walls under the cursor (one click makes it a room). */
+  area: Pt[] | null = null;
+  /** ...and the room already drawn there, if there is one. */
+  existing: RoomShape | null = null;
+  private faces: { key: string; faces: Pt[][] } | null = null;
 
   last() { return this.pts[this.pts.length - 1]; }
+
+  /** Room tool, before the first corner: the walls' enclosed space at p, unless p snaps to a point. */
+  areaAt(p: Pt, r: SnapResult): Pt[] | null {
+    if (this.name !== 'room' || this.pts.length || r.ref || r.kind === 'intersection') return null;
+    const walls = app.doc.shapes.filter((x): x is WallShape => x.type === 'wall' && isVisible(app.doc, x));
+    const key = JSON.stringify(walls.map((w) => [w.a, w.b]));
+    if (this.faces?.key !== key) this.faces = { key, faces: enclosedAreas(walls) };
+    return areaAt(this.faces.faces, p);
+  }
+
+  /** A room already drawn over this enclosed space, if any. */
+  existingRoom(area: Pt[], at: Pt): RoomShape | null {
+    const a = polyArea(area);
+    const r = app.doc.shapes.find((x) => x.type === 'room' && isVisible(app.doc, x) && pointInPoly(at, x.pts)
+      && Math.abs(polyArea(x.pts) - a) < a * 0.01);
+    return r?.type === 'room' ? r : null;
+  }
+
+  /** Make a room of an enclosed space (or select the room that's already there). */
+  roomFromArea(area: Pt[], at: Pt) {
+    const existing = this.existingRoom(area, at);
+    if (existing) select([existing.id]);
+    else addRoom(area);
+  }
+
   down(e: PEvent) {
     if (e.button !== 0) return;
     const r = snapAt(e, this.last());
+    const area = this.areaAt(e.p, r);
+    if (area) {
+      this.area = this.existing = null;
+      return this.roomFromArea(area, e.p);
+    }
     if (this.pts.length >= 3 && dist(r.p, this.pts[0]) * app.view.z < 10) return this.finish(true);
     if (!this.pts.length || dist(r.p, this.last()) > 0.01) this.pts.push(r.p);
     if (e.clicks >= 2) return this.finish(false);
@@ -295,6 +338,9 @@ class PolyTool implements Tool {
   }
   move(e: PEvent) {
     this.cur = snapAt(e, this.last());
+    this.area = this.areaAt(e.p, this.cur);
+    this.existing = this.area && this.existingRoom(this.area, e.p);
+    setHint(this.hint());
     redraw();
   }
   up() {}
@@ -302,44 +348,58 @@ class PolyTool implements Tool {
     const pts = this.pts;
     this.pts = [];
     if (this.name === 'boundary') {
-      if (pts.length >= 3) {
-        const old = app.doc.shapes.filter((x) => x.type === 'boundary');
-        if (!old.length || confirm('Replace the existing land boundary with this one?')) {
-          mutate(() => {
-            app.doc.shapes = app.doc.shapes.filter((x) => x.type !== 'boundary');
-            const b = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
-            const site = app.doc.layers.find((l) => l.name === 'Site');
-            if (site) b.layer = site.id;
-            app.sel = new Set([b.id]);
-          });
-          setTool('select');
-        }
-      }
+      if (pts.length >= 3) void this.placeBoundary(pts);
     } else if (this.name === 'room') {
-      if (pts.length >= 3) {
-        mutate(() => {
-          const r = addShape({ type: 'room', pts, name: `Room ${app.doc.shapes.filter((x) => x.type === 'room').length + 1}` });
-          const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
-          if (rooms) r.layer = rooms.id;
-        });
-      }
+      if (pts.length >= 3) addRoom(pts);
     } else if (pts.length >= 2) mutate(() => { addShape({ type: 'poly', pts, closed }); });
     changed();
+  }
+  /** There is one land boundary per drawing: a new one replaces the old (after asking). */
+  async placeBoundary(pts: Pt[]) {
+    const old = app.doc.shapes.some((x) => x.type === 'boundary');
+    if (old && !(await confirmModal('Replace land boundary', 'A drawing has one land boundary. Replace the existing one (and its fences) with the one you just drew?', 'Replace'))) {
+      changed();
+      return;
+    }
+    mutate(() => {
+      app.doc.shapes = app.doc.shapes.filter((x) => x.type !== 'boundary');
+      const b = addShape({ type: 'boundary', pts, fence: { type: 'paling', height: 1800 }, showLine: true });
+      const site = app.doc.layers.find((l) => l.name === 'Site');
+      if (site) b.layer = site.id;
+      app.sel = new Set([b.id]);
+    });
+    setTool('select');
   }
   key(e: KeyboardEvent) {
     if (e.key === 'Enter' && this.pts.length) { this.finish(false); return true; }
     if (e.key === 'Backspace' && this.pts.length) { this.pts.pop(); changed(); return true; }
     return false;
   }
+  rightClick() {
+    if (!this.pts.length) return false;
+    if (this.pts.length >= (this.name === 'poly' ? 2 : 3)) this.finish(false); else this.cancel();
+    return true;
+  }
   cancel() {
     const had = this.pts.length > 0;
     this.pts = [];
     this.cur = null;
+    this.area = this.existing = null;
     changed();
     return had;
   }
   draw(o: Overlay) {
     const c = this.cur;
+    if (this.area && c) {
+      const existing = this.existing;
+      if (existing) {
+        o.highlight(existing, 'rgba(10,132,255,0.6)');
+        o.label(c.p, `${existing.name} is already a room`);
+      } else {
+        o.shape({ type: 'room', id: '_', layer: '', level: app.doc.activeLevel, style: { ...app.styles.room, fill: 'rgba(10,132,255,0.12)' }, pts: this.area, name: 'New room' });
+      }
+      return;
+    }
     if (this.pts.length && c) {
       const pts = [...this.pts, c.p];
       o.shape({ type: 'poly', id: '_', layer: '', level: app.doc.activeLevel, style: app.styles.poly, pts, closed: false });
@@ -365,9 +425,10 @@ class PolyTool implements Tool {
         : 'Click the first corner of the land boundary. Fences are set per side afterwards.';
     }
     if (this.name === 'room') {
-      return this.pts.length
-        ? 'Click each corner of the room (snap to the wall corners). Enter, double-click or clicking the first corner finishes it.'
-        : 'Click the first corner of a room. Rooms get a name, an area and a floor in 3D.';
+      if (this.pts.length) return 'Click each corner of the room (snap to the wall corners). Enter, double-click or clicking the first corner finishes it.';
+      if (this.existing) return `This space is already a room (“${this.existing.name}”); click to select it. Click inside another space, or click corners to draw one.`;
+      if (this.area) return 'Click to make this space a room. Rooms get a name, an area and a floor in 3D.';
+      return 'Click inside walls to make a room of the space they enclose, or click its corners one by one.';
     }
     return this.pts.length
       ? 'Click to add points, or type a length. Click the first point to close; double-click or Enter to finish; Backspace removes a point.'
@@ -455,9 +516,9 @@ class TextTool implements Tool {
     // Clicking an existing text edits it.
     const hit = app.doc.shapes.slice().reverse().find((s) => s.type === 'text' && isEditable(app.doc, s) && hitTest(s, e.p, 4 / app.view.z, app.doc));
     if (hit) editText(hit as TextShape, e.p);
-    else editText(null, snapAt(e).p);
+    else editText(null, snap(e.p, { free: e.alt, noWall: true }).p);
   }
-  move(e: PEvent) { this.cur = snapAt(e); redraw(); }
+  move(e: PEvent) { this.cur = snap(e.p, { free: e.alt, noWall: true }); redraw(); }
   up() {}
   key() { return false; }
   cancel() { return false; }
@@ -557,6 +618,7 @@ class DimTool implements Tool {
     changed();
     return had;
   }
+  rightClick() { return this.cancel(); }
   draw(o: Overlay) {
     const t = this.temp();
     if (t) o.shape(t);
@@ -648,6 +710,13 @@ class OpeningTool implements Tool {
   down(e: PEvent) {
     if (e.button !== 0) return;
     this.locate(e);
+    if (!this.hover) {
+      // Nothing happens off a wall: say why.
+      const what = OPENING_LABEL[this.kind].toLowerCase();
+      const anyWall = app.doc.shapes.some((s) => s.type === 'wall' && isEditable(app.doc, s));
+      toast(anyWall ? `Click on a wall to place a ${what}.` : `${OPENING_LABEL[this.kind]}s go in walls: draw some walls first (W).`, 3000);
+      return;
+    }
     this.place();
   }
   move(e: PEvent) { this.locate(e); changed(); }
@@ -704,8 +773,8 @@ const distToSegment = (p: Pt, a: Pt, b: Pt) => {
 // ---------------------------------------------------------------- select / move / reshape
 
 type Drag =
-  | { kind: 'move'; grab: Pt; grabIsPoint: boolean; startS: Pt; started: boolean; last: Pt; links: WallEnd[] }
-  | { kind: 'handle'; id: string; key: string; origs: Map<string, Shape>; links: WallEnd[]; anchor?: Pt }
+  | { kind: 'move'; grab: Pt; grabIsPoint: boolean; startS: Pt; started: boolean; last: Pt; joins: Joins | null }
+  | { kind: 'handle'; id: string; key: string; origs: Map<string, Shape>; joins: Joins; anchor?: Pt }
   | { kind: 'box'; a: Pt; aS: Pt; b: Pt; bS: Pt; additive: boolean };
 
 class SelectTool implements Tool {
@@ -758,21 +827,27 @@ class SelectTool implements Tool {
         const i = parseInt(h.h.key.slice(1));
         anchor = s.pts[i - 1] ?? (s.closed ? s.pts[s.pts.length - 1] : s.pts[i + 1]);
       }
-      // Walls joined at this end stretch along with it; remember everything we might touch
-      // so each mouse move can start again from the original geometry.
-      const links = s.type === 'wall' && (h.h.key === 'a' || h.h.key === 'b')
-        ? wallEndsAt(app.doc, s[h.h.key], new Set([s.id])) : [];
-      const touched = new Set([s.id, ...links.map((l) => l.id)]);
+      // Walls joined to this wall (at its ends or in a T) and rooms drawn on it follow; remember
+      // everything we might touch so each mouse move can start again from the original geometry.
+      const joins = s.type === 'wall' && (h.h.key === 'a' || h.h.key === 'b')
+        ? captureJoins(app.doc, new Set([s.id])) : { corners: [], tees: [], rooms: [] };
+      const touched = new Set([s.id, ...followerIds(joins)]);
       const origs = new Map<string, Shape>();
       for (const x of app.doc.shapes) {
         if (touched.has(x.id) || (x.type === 'opening' && touched.has(x.wall))) origs.set(x.id, cloneShape(x));
       }
-      this.drag = { kind: 'handle', id: s.id, key: h.h.key, origs, links, anchor: anchor && { ...anchor } };
+      this.drag = { kind: 'handle', id: s.id, key: h.h.key, origs, joins, anchor: anchor && { ...anchor } };
       return;
     }
     const hit = this.hitShape(e.p);
     if (e.clicks >= 2 && hit?.type === 'text') {
       editText(hit, e.p);
+      return;
+    }
+    if (e.clicks >= 2 && hit?.type === 'room') {
+      // Double-click a room to name it.
+      select([hit.id]);
+      focusProp('roomname');
       return;
     }
     if (hit) {
@@ -781,7 +856,7 @@ class SelectTool implements Tool {
       // Grab by a key point when close to one, so the moved shape snaps exactly.
       const r = snap(e.p, { free: e.alt });
       const grabIsPoint = !!r.ref && app.sel.has(r.ref.id);
-      this.drag = { kind: 'move', grab: grabIsPoint ? r.p : e.p, grabIsPoint, startS: e.s, started: false, last: { x: 0, y: 0 }, links: [] };
+      this.drag = { kind: 'move', grab: grabIsPoint ? r.p : e.p, grabIsPoint, startS: e.s, started: false, last: { x: 0, y: 0 }, joins: null };
       return;
     }
     this.drag = { kind: 'box', a: e.p, aS: e.s, b: e.p, bS: e.s, additive: e.shift };
@@ -808,7 +883,7 @@ class SelectTool implements Tool {
     if (d.kind === 'handle') {
       const s = shapeById(d.id);
       if (!s) return;
-      const exclude = new Set([d.id, ...d.links.map((l) => l.id)]);
+      const exclude = new Set([d.id, ...followerIds(d.joins)]);
       const r = snap(e.p, { anchor: d.anchor, exclude, constrain: e.shift, free: e.alt });
       this.cur = r;
       // Re-apply from the originals each time so rounding never accumulates.
@@ -816,10 +891,7 @@ class SelectTool implements Tool {
       const fresh = shapeById(d.id)!;
       if (fresh.type === 'wall' && (d.key === 'a' || d.key === 'b')) {
         moveWallEnd(app.doc, fresh, d.key, r.p);
-        for (const l of d.links) {
-          const w = shapeById(l.id);
-          if (w?.type === 'wall') moveWallEnd(app.doc, w, l.key, r.p);
-        }
+        followJoins(app.doc, d.joins);
       } else {
         setKeyPoint(fresh, d.key, r.p, app.doc);
         if (fresh.type === 'dim' && (d.key === 'a' || d.key === 'b') && r.ref && r.ref.id !== d.id) fresh[d.key].ref = { ...r.ref };
@@ -832,21 +904,15 @@ class SelectTool implements Tool {
       if (dist(e.s, d.startS) < 3) return;
       d.started = true;
       begin();
-      // Unselected walls whose ends touch a selected wall get stretched to stay joined.
-      const seen = new Set<string>();
-      for (const s of app.doc.shapes) {
-        if (!app.sel.has(s.id) || s.type !== 'wall') continue;
-        for (const p of [s.a, s.b]) {
-          for (const l of wallEndsAt(app.doc, p, app.sel)) {
-            const k = l.id + l.key;
-            if (!seen.has(k)) { seen.add(k); d.links.push(l); }
-          }
-        }
-      }
+      // Unselected walls joined to a selected wall (at a corner or in a T) stretch to stay joined,
+      // and rooms drawn on the walls keep their corners on them.
+      const walls = new Set(app.doc.shapes.filter((s) => s.type === 'wall' && app.sel.has(s.id)).map((s) => s.id));
+      d.joins = captureJoins(app.doc, walls, app.sel);
     }
     let delta: Pt;
     if (d.grabIsPoint) {
-      const r = snap(e.p, { exclude: app.sel, free: e.alt, anchor: e.shift ? d.grab : undefined, constrain: e.shift });
+      const exclude = d.joins ? new Set([...app.sel, ...followerIds(d.joins)]) : app.sel;
+      const r = snap(e.p, { exclude, free: e.alt, anchor: e.shift ? d.grab : undefined, constrain: e.shift });
       this.cur = r;
       delta = sub(r.p, d.grab);
     } else {
@@ -864,10 +930,7 @@ class SelectTool implements Tool {
     const step = sub(delta, d.last);
     d.last = delta;
     for (const s of app.doc.shapes) if (app.sel.has(s.id)) moveShape(s, step, app.doc, app.sel);
-    for (const l of d.links) {
-      const w = shapeById(l.id);
-      if (w?.type === 'wall') moveWallEnd(app.doc, w, l.key, add(w[l.key], step));
-    }
+    if (d.joins) followJoins(app.doc, d.joins);
     redraw();
   }
 
@@ -894,6 +957,7 @@ class SelectTool implements Tool {
   }
 
   key() { return false; }
+  rightClick() { return !!this.drag && this.cancel(); }
   cancel() {
     const d = this.drag;
     this.drag = null;
@@ -954,6 +1018,7 @@ class CalibrateTool implements Tool {
     changed();
     return had;
   }
+  rightClick() { return this.cancel(); }
   draw(o: Overlay) {
     const a = this.p1, b = this.p2 ?? this.cur;
     if (a) o.handle(a);
@@ -1021,9 +1086,30 @@ export const tools: Record<ToolName, Tool> = {
 
 export const currentTool = () => tools[app.tool];
 
+/** Focus a field in the properties panel once it has been rebuilt for the current selection. */
+export function focusProp(key: string) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLInputElement>(`#props [data-key="${key}"]`);
+    if (el) { el.focus(); el.select(); }
+  }));
+}
+
+/** Topmost editable shape at a model point (what a click with the Select tool would pick). */
+export const shapeAt = (p: Pt) => (tools.select as SelectTool).hitShape(p);
+
+/** Layers that new shapes from these tools belong on (by the starting layer names). */
+const TOOL_LAYER: Partial<Record<ToolName, string>> = {
+  wall: 'walls', door: 'walls', window: 'walls', room: 'rooms', boundary: 'site', dim: 'dimensions', text: 'notes',
+};
+
 export function setTool(name: ToolName) {
   closeTextEditor(true);
   currentTool().cancel();
+  // Picking a tool makes its kind of layer the active one (if there is one, shown and unlocked), so
+  // dimensions land on Dimensions and so on. Choosing another layer afterwards still works.
+  const want = name !== app.tool ? TOOL_LAYER[name] : undefined;
+  const layer = want && app.doc.layers.find((l) => l.name.trim().toLowerCase() === want && l.visible && !l.locked);
+  if (layer) app.doc.activeLayer = layer.id;
   app.tool = name;
   if (name !== 'select') {
     (tools.select as SelectTool).hover = null;

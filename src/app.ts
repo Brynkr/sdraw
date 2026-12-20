@@ -6,6 +6,8 @@ import {
   isEditable, cloneShape, Layer, newLevel,
 } from './model';
 import { Units, isImperial } from './units';
+import { captureJoins, followJoins } from './joins';
+import { toast } from './dialog';
 
 export type ToolName = 'select' | 'line' | 'wall' | 'rect' | 'ellipse' | 'poly' | 'text' | 'dim' | 'door' | 'window' | 'room' | 'boundary' | 'calibrate' | 'pan';
 
@@ -71,16 +73,34 @@ const redoStack: string[] = [];
 const MAX_UNDO = 300;
 let pending: string | null = null;
 
+/**
+ * Underlay images (often megabytes each) never change once added, so snapshots of the drawing
+ * refer to them by a key instead of copying them: undo stays fast and doesn't eat memory.
+ */
+const images = new Map<string, string>();
+const IMAGE_REF = '@sdraw-image:';
+function snapshot(d: unknown): string {
+  return JSON.stringify(d, function (this: { id?: string }, k, v) {
+    if (k !== 'dataUrl' || typeof v !== 'string' || v.length < 1024) return v;
+    const ref = `${IMAGE_REF}${this.id}:${v.length}`;
+    if (!images.has(ref)) images.set(ref, v);
+    return ref;
+  });
+}
+function restore(json: string): Doc {
+  return JSON.parse(json, (k, v) => (k === 'dataUrl' && typeof v === 'string' && v.startsWith(IMAGE_REF) ? images.get(v) ?? '' : v));
+}
+
 /** Snapshot before a change. Pair with commit() (or cancel()). */
 export function begin() {
-  if (pending === null) pending = JSON.stringify(app.doc);
+  if (pending === null) pending = snapshot(app.doc);
 }
 export function commit() {
   syncDims(app.doc);
   if (pending === null) return changed();
   const before = pending;
   pending = null;
-  if (JSON.stringify(app.doc) !== before) {
+  if (snapshot(app.doc) !== before) {
     undoStack.push(before);
     if (undoStack.length > MAX_UNDO) undoStack.shift();
     redoStack.length = 0;
@@ -89,7 +109,7 @@ export function commit() {
 }
 export function cancel() {
   if (pending !== null) {
-    app.doc = JSON.parse(pending);
+    app.doc = restore(pending);
     pending = null;
     changed();
   }
@@ -105,16 +125,16 @@ export const canRedo = () => redoStack.length > 0;
 export function undo() {
   const prev = undoStack.pop();
   if (!prev) return;
-  redoStack.push(JSON.stringify(app.doc));
-  app.doc = JSON.parse(prev);
+  redoStack.push(snapshot(app.doc));
+  app.doc = restore(prev);
   pruneSelection();
   changed();
 }
 export function redo() {
   const next = redoStack.pop();
   if (!next) return;
-  undoStack.push(JSON.stringify(app.doc));
-  app.doc = JSON.parse(next);
+  undoStack.push(snapshot(app.doc));
+  app.doc = restore(next);
   pruneSelection();
   changed();
 }
@@ -125,11 +145,14 @@ function pruneSelection() {
 }
 
 /** The document's content for "unsaved changes" checks; which storey/layer is active doesn't count. */
-const contentKey = (d: Doc) => JSON.stringify({ ...d, activeLayer: undefined, activeLevel: undefined });
-export const isDirty = () => contentKey(app.doc) !== app.savedSnapshot;
+const contentKey = (d: Doc) => snapshot({ ...d, activeLayer: undefined, activeLevel: undefined });
+/** An untitled drawing with nothing in it has nothing to lose, whatever its settings. */
+const isBlank = () => app.filePath === null && !app.doc.shapes.length && !app.doc.underlays.length;
+export const isDirty = () => !isBlank() && contentKey(app.doc) !== app.savedSnapshot;
 
-export function markSaved(path: string | null, name: string) {
-  try { localStorage.removeItem('sdraw.autosave'); } catch { /* storage unavailable */ }
+/** The drawing now matches what's on disk (also: a fresh start). Drops the autosaved copy unless told not to. */
+export function markSaved(path: string | null, name: string, clearAutosave = true) {
+  if (clearAutosave) try { localStorage.removeItem('sdraw.autosave'); } catch { /* storage unavailable */ }
   app.filePath = path;
   app.fileName = name;
   app.savedSnapshot = contentKey(app.doc);
@@ -141,6 +164,7 @@ export function loadDoc(doc: Doc, path: string | null, name: string) {
   app.sel.clear();
   undoStack.length = 0;
   redoStack.length = 0;
+  images.clear();
   pending = null;
   setUnitDefaults(doc.units);
   markSaved(path, name);
@@ -204,7 +228,20 @@ export function selectAll() {
 export function moveSelection(d: Pt) {
   if (!app.sel.size) return;
   mutate(() => {
+    const joins = captureJoins(app.doc, selectedWallIds(), app.sel);
     for (const s of selectedShapes()) moveShape(s, d, app.doc, app.sel);
+    followJoins(app.doc, joins);
+  });
+}
+
+const selectedWallIds = () => new Set(selectedShapes().filter((s) => s.type === 'wall').map((s) => s.id));
+
+/** Change the selected shapes; walls joined to selected walls, and rooms on them, stay joined. */
+export function editSelection(fn: (s: Shape) => void) {
+  mutate(() => {
+    const joins = captureJoins(app.doc, selectedWallIds(), app.sel);
+    selectedShapes().forEach(fn);
+    followJoins(app.doc, joins);
   });
 }
 
@@ -257,6 +294,8 @@ function insertCopies(src: Shape[], offset: Pt) {
   app.sel = moving;
 }
 
+export const hasClipboard = () => clipboard.length > 0;
+
 export function paste() {
   if (!clipboard.length) return;
   pasteCount++;
@@ -286,6 +325,20 @@ export function docBounds(onlySelected = false): Box | null {
     b = unionBox(b, bounds(s, app.doc));
   }
   return boxValid(b) ? b : null;
+}
+
+/** Add a room (a named floor) on the Rooms layer, if there is one, and select it. Returns its id. */
+export function addRoom(pts: Pt[], name?: string): string {
+  let id = '';
+  mutate(() => {
+    const n = app.doc.shapes.filter((x) => x.type === 'room' && x.level === app.doc.activeLevel).length + 1;
+    const r = addShape({ type: 'room', pts: pts.map((p) => ({ x: p.x, y: p.y })), name: name ?? `Room ${n}` });
+    const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
+    if (rooms) r.layer = rooms.id;
+    app.sel = new Set([r.id]);
+    id = r.id;
+  });
+  return id;
 }
 
 // ---------- layers ----------
@@ -389,10 +442,14 @@ export function translateLevel(id: string, dx: number, dy: number) {
 
 /** Move the selection to another storey (doors/windows go with their walls). */
 export function moveSelectionToLevel(levelId: string) {
+  const n = app.sel.size;
   mutate(() => {
     const ids = new Set(app.sel);
     for (const s of app.doc.shapes) if (s.type === 'opening' && ids.has(s.wall)) ids.add(s.id);
     for (const s of app.doc.shapes) if (ids.has(s.id)) s.level = levelId;
     app.sel.clear();
   });
+  // They vanish from this storey's plan, so say where they went.
+  const to = app.doc.levels.find((l) => l.id === levelId)?.name ?? 'another storey';
+  toast(`Moved ${n === 1 ? '1 shape' : `${n} shapes`} to ${to}. Click the storey in the Storeys list to see ${n === 1 ? 'it' : 'them'}.`);
 }

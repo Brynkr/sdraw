@@ -19,8 +19,8 @@
             <div class="section-head">
               <h3>Storeys</h3>
               <div class="mini-buttons">
-                <button id="level-add" title="Add a storey on top">＋</button>
-                <button id="level-del" title="Delete storey">－</button>
+                <button id="level-add" title="Add a storey on top" aria-label="Add a storey on top"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button id="level-del" title="Delete storey" aria-label="Delete storey"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
             </div>
             <div id="level-list"></div>
@@ -29,10 +29,10 @@
             <div class="section-head">
               <h3>Layers</h3>
               <div class="mini-buttons">
-                <button id="layer-up" title="Move layer up">▲</button>
-                <button id="layer-down" title="Move layer down">▼</button>
-                <button id="layer-add" title="New layer">＋</button>
-                <button id="layer-del" title="Delete layer">－</button>
+                <button id="layer-up" title="Move layer up" aria-label="Move layer up"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 10l3.5-3.5 3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button id="layer-down" title="Move layer down" aria-label="Move layer down"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button id="layer-add" title="New layer" aria-label="New layer"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <button id="layer-del" title="Delete layer" aria-label="Delete layer"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
             </div>
             <div id="layer-list"></div>
@@ -45,16 +45,20 @@
         <span id="hint"></span>
         <span class="spacer"></span>
         <span id="coords"></span>
-        <span class="group">
-          <button id="snap-grid" class="toggle" title="Snap to grid">Grid snap</button>
+        <span class="segmented" role="group" aria-label="Snapping">
+          <span class="seg-label">Snap</span>
+          <button id="snap-grid" class="toggle" title="Snap to the grid">Grid</button>
           <button id="snap-points" class="toggle" title="Snap to points and alignment">Points</button>
-          <button id="snap-angles" class="toggle" title="Snap to 15° angles (hold Shift for 45°, Alt to disable all snapping)">Angles</button>
-          <button id="show-grid" class="toggle" title="Show grid">Show grid</button>
+          <button id="snap-angles" class="toggle" title="Snap to 15° angles (hold Shift for 45°, Alt to turn all snapping off)">Angles</button>
         </span>
-        <span class="group">
-          <span id="active-layer" title="Active layer"></span>
-          <span id="scale" title="Drawing scale"></span>
+        <button id="show-grid" class="toggle icon-btn" title="Show grid" aria-label="Show grid"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h11v11h-11zM6.2 2.5v11M9.8 2.5v11M2.5 6.2h11M2.5 9.8h11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+        <span class="status-sep"></span>
+        <span id="active-layer" title="Storey · layer that new shapes go on"></span>
+        <span id="scale" title="Drawing scale"></span>
+        <span class="zoom-group" role="group" aria-label="Zoom">
+          <button id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
           <button id="zoom-fit" title="Zoom to fit"><span id="zoom"></span></button>
+          <button id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
         </span>
       </footer>
     </div>

@@ -15,49 +15,68 @@ let cutawaySelect: HTMLSelectElement | null = null;
 let walkBtn: HTMLButtonElement | null = null;
 let walkNote: HTMLElement | null = null;
 
+const ORBIT_HINT = 'Drag to orbit · right-drag to pan · scroll to zoom · click to select';
+const WALK_HINT = 'Walking: WASD or arrows to move · Shift to run · mouse to look · Esc to stop';
+
+function setToggle(b: HTMLButtonElement, on: boolean) {
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+}
+
 function buildOverlay(host: HTMLElement) {
   const bar = document.createElement('div');
   bar.className = 'view3d-bar';
-  const btn = (label: string, title: string, fn: () => void) => {
+  const btn = (parent: HTMLElement, label: string, title: string, fn: () => void) => {
     const b = document.createElement('button');
     b.textContent = label;
     b.title = title;
     b.addEventListener('click', fn);
-    bar.append(b);
+    parent.append(b);
     return b;
   };
+  // Camera presets as one segmented group.
+  const views = document.createElement('div');
+  views.className = 'seg';
+  views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', 'View');
   const presets: [string, ViewPreset][] = [['Iso', 'iso'], ['Top', 'top'], ['Front', 'front'], ['Back', 'back'], ['Left', 'left'], ['Right', 'right']];
-  for (const [label, p] of presets) btn(label, `${label} view`, () => viewer?.setPreset(p));
-  const roof = btn('Roof', 'Show or hide the roof', () => {
+  for (const [label, p] of presets) btn(views, label, `${label} view`, () => viewer?.setPreset(p));
+  bar.append(views);
+
+  const roof = btn(bar, 'Roof', 'Show or hide the roof', () => {
     showRoof = !showRoof;
-    roof.classList.toggle('on', showRoof);
+    setToggle(roof, showRoof);
     refresh(true);
   });
-  roof.classList.add('toggle', 'on');
+  roof.classList.add('toggle');
+  setToggle(roof, true);
 
   cutawaySelect = document.createElement('select');
   cutawaySelect.title = 'Show storeys up to…';
+  cutawaySelect.setAttribute('aria-label', 'Storeys shown');
   cutawaySelect.addEventListener('change', () => {
     upTo = cutawaySelect!.value === 'all' ? null : parseInt(cutawaySelect!.value);
     refresh(true);
   });
   bar.append(cutawaySelect);
 
-  walkBtn = btn('Walk', 'Walk through the active storey (WASD / arrows, Shift to run, mouse to look, Esc to stop)', () => {
+  walkBtn = btn(bar, 'Walk', 'Walk through the active storey (WASD / arrows, Shift to run, mouse to look, Esc to stop)', () => {
     if (!viewer) return;
     const i = app.doc.levels.findIndex((l) => l.id === app.doc.activeLevel);
     const { project, plainOpenings } = toHouseProject(app.doc, app.fileName);
     // Hide what's above so you can see out of the windows, not into the floor above.
     viewer.update(project, { showRoof: false, plainOpenings, upTo: i });
     viewer.enterWalk(project, i);
-    walkBtn!.classList.add('on');
-    walkNote!.textContent = 'Walking: WASD or arrows to move · Shift to run · mouse to look · Esc to stop';
+    setToggle(walkBtn!, true);
+    walkNote!.textContent = WALK_HINT;
+    walkNote!.classList.add('walking');
   });
-  walkBtn.classList.add('toggle');
+  walkBtn.classList.add('toggle', 'walk');
+  setToggle(walkBtn, false);
 
   walkNote = document.createElement('span');
   walkNote.className = 'view3d-note';
-  walkNote.textContent = 'Drag to orbit · right-drag to pan · scroll to zoom · click to select';
+  walkNote.textContent = ORBIT_HINT;
   host.append(bar, walkNote);
 }
 
@@ -103,8 +122,8 @@ export function show() {
       changed();
     };
     viewer.onWalkEnd = () => {
-      walkBtn?.classList.remove('on');
-      if (walkNote) walkNote.textContent = 'Drag to orbit · right-drag to pan · scroll to zoom · click to select';
+      if (walkBtn) setToggle(walkBtn, false);
+      if (walkNote) { walkNote.textContent = ORBIT_HINT; walkNote.classList.remove('walking'); }
       refresh(true);
     };
     // Every repaint of the plan (including mid-drag) checks for changes, so 3D follows live.

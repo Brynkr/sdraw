@@ -8,6 +8,10 @@ import { effectiveGrid, SnapResult } from './snap';
 import { currentTool, Overlay, PEvent, editingId } from './tools';
 
 const ACCENT = '#0a84ff';
+/** Snapping to another shape's point, an intersection or a wall: magenta, like the guides. */
+const SNAP = '#d63384';
+const SNAP_TAG = '#c2255c';
+const LABEL_TAG = '#26262a';
 let canvas: HTMLCanvasElement;
 let ctx: CanvasRenderingContext2D;
 let W = 0, H = 0, dpr = 1;
@@ -19,6 +23,9 @@ export const setSpaceDown = (v: boolean) => {
   updateCursor();
 };
 export const onCursorMove = (f: (p: Pt | null) => void) => { cursorListener = f; };
+let contextMenuHandler: ((e: PEvent, client: Pt) => void) | null = null;
+/** What a right-click on the canvas does when no tool is busy (the context menu). */
+export const onContextMenu = (f: (e: PEvent, client: Pt) => void) => { contextMenuHandler = f; };
 
 export const toScreen = (p: Pt): Pt => ({ x: p.x * app.view.z + app.view.tx, y: p.y * app.view.z + app.view.ty });
 export const toModel = (s: Pt): Pt => ({ x: (s.x - app.view.tx) / app.view.z, y: (s.y - app.view.ty) / app.view.z });
@@ -123,8 +130,11 @@ function drawGrid() {
   const y0 = Math.floor(-ty / z / g), y1 = Math.ceil((H - ty) / z / g);
   const isMajor = (i: number) => Math.round((i * g) / app.doc.grid) % majorEvery === 0 && g < app.doc.grid * majorEvery;
   ctx.lineWidth = 1;
+  // Minor lines fade out as they get close together, so a zoomed-out grid stays quiet.
+  const px = g * z;
+  const minorAlpha = Math.max(0.35, Math.min(1, (px - 6) / 14));
   for (const major of [false, true]) {
-    ctx.strokeStyle = major ? '#dde3ea' : '#f0f2f5';
+    ctx.strokeStyle = major ? '#dde3ea' : `rgba(226, 231, 237, ${minorAlpha})`;
     ctx.beginPath();
     for (let i = x0; i <= x1; i++) {
       if (isMajor(i) !== major) continue;
@@ -170,11 +180,11 @@ function makeOverlay(): Overlay {
       ctx.restore();
     },
     marker(r: SnapResult) {
-      for (const [a, b] of r.guides) o.line(a, b, 'rgba(214,51,132,0.7)', [3, 4]);
+      for (const [a, b] of r.guides) o.line(a, b, 'rgba(214,51,132,0.65)', [3, 4]);
       const p = S(r.p);
       ctx.save();
-      ctx.strokeStyle = r.ref || r.kind === 'intersection' ? '#d63384' : ACCENT;
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = r.ref || r.kind === 'intersection' || r.kind === 'on' ? SNAP : ACCENT;
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       const k = 5;
@@ -189,17 +199,19 @@ function makeOverlay(): Overlay {
           ctx.moveTo(p.x, p.y - k - 1); ctx.lineTo(p.x + k + 1, p.y); ctx.lineTo(p.x, p.y + k + 1); ctx.lineTo(p.x - k - 1, p.y); ctx.closePath(); break;
         case 'intersection':
           ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y + k); ctx.moveTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k); break;
+        case 'on': // an hourglass: on a line
+          ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k); ctx.lineTo(p.x + k, p.y + k); ctx.closePath(); break;
         default:
           ctx.moveTo(p.x - 4, p.y); ctx.lineTo(p.x + 4, p.y); ctx.moveTo(p.x, p.y - 4); ctx.lineTo(p.x, p.y + 4);
       }
       if (r.kind !== 'intersection' && r.kind !== 'grid' && r.kind !== 'none' && r.kind !== 'angle' && r.kind !== 'align') ctx.fill();
       ctx.stroke();
       ctx.restore();
-      if (r.label) tag(p.x + 10, p.y - 26, r.label, '#d63384');
+      if (r.label) tag(p.x + 10, p.y - 28, r.label, SNAP_TAG);
     },
     label(at, text) {
       const p = S(at);
-      tag(p.x + 14, p.y + 12, text, '#1d1d1f');
+      tag(p.x + 14, p.y + 14, text, LABEL_TAG);
     },
     box(a, b, crossing) {
       const p = S(a), q = S(b);
@@ -211,22 +223,33 @@ function makeOverlay(): Overlay {
       ctx.strokeRect(p.x + 0.5, p.y + 0.5, q.x - p.x, q.y - p.y);
       ctx.restore();
     },
-    handle(at) {
+    handle(at, active = false) {
       const p = S(at);
+      const x = Math.round(p.x) - 3.5, y = Math.round(p.y) - 3.5;
       ctx.save();
-      ctx.fillStyle = '#fff';
+      ctx.shadowColor = 'rgba(0, 0, 0, .25)';
+      ctx.shadowBlur = 2;
+      ctx.fillStyle = active ? ACCENT : '#fff';
+      ctx.fillRect(x, y, 7, 7);
+      ctx.shadowColor = 'transparent';
       ctx.strokeStyle = ACCENT;
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
-      ctx.strokeRect(p.x - 4, p.y - 4, 8, 8);
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(x, y, 7, 7);
       ctx.restore();
     },
     highlight(s, color) {
       ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
       ctx.beginPath();
       outline(s);
+      ctx.lineJoin = 'round';
+      if (color === ACCENT) {
+        // A soft halo under the line keeps the selection visible on dark, thick walls.
+        ctx.strokeStyle = 'rgba(10, 132, 255, .2)';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.restore();
     },
@@ -298,20 +321,25 @@ function outline(s: Shape) {
   }
 }
 
+/** A small rounded label (lengths, angles, snap names) near the cursor, kept on screen. */
 function tag(x: number, y: number, text: string, bg: string) {
   ctx.save();
-  ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
-  const w = ctx.measureText(text).width + 12;
-  const px = Math.min(x, W - w - 4), py = Math.min(y, H - 24);
+  ctx.font = '500 11.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const w = Math.ceil(ctx.measureText(text).width) + 14, hgt = 21;
+  const px = Math.round(Math.max(4, Math.min(x, W - w - 4))), py = Math.round(Math.max(4, Math.min(y, H - hgt - 4)));
+  ctx.shadowColor = 'rgba(0, 0, 0, .18)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 1;
   ctx.fillStyle = bg;
-  ctx.globalAlpha = 0.88;
+  ctx.globalAlpha = 0.94;
   ctx.beginPath();
-  ctx.roundRect(px, py, w, 20, 5);
+  ctx.roundRect(px, py, w, hgt, 5);
   ctx.fill();
+  ctx.shadowColor = 'transparent';
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#fff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, px + 6, py + 10.5);
+  ctx.fillText(text, px + 7, py + hgt / 2 + 0.5);
   ctx.restore();
 }
 
@@ -340,6 +368,11 @@ export function initCanvas() {
   const resize = () => {
     const r = stage.getBoundingClientRect();
     const firstSize = !W;
+    // Keep the middle of the view where it was (e.g. when the 3D view opens beside the plan).
+    if (W && r.width) {
+      app.view.tx += (r.width - W) / 2;
+      app.view.ty += (r.height - H) / 2;
+    }
     W = r.width; H = r.height; dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -400,7 +433,13 @@ export function initCanvas() {
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => cursorListener?.(null));
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (panning) return;
+    // Right-click finishes (or drops) what a tool is drawing; otherwise it opens the menu.
+    if (currentTool().rightClick?.()) { redraw(); return; }
+    contextMenuHandler?.(pevent(e), { x: e.clientX, y: e.clientY });
+  });
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
   canvas.addEventListener('wheel', (e) => {

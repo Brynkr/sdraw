@@ -1,6 +1,6 @@
 // Toolbar, properties panel, layers panel and status bar.
 
-import { setUnitDefaults, select } from './app';
+import { setUnitDefaults, select, editSelection, addRoom } from './app';
 import { app, onChange, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
 import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings, BoundaryShape } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
@@ -13,6 +13,8 @@ import { toHouseProject } from './house3d/adapter';
 import { run } from './commands';
 import { onCursorMove } from './canvas';
 import { desktop, isDesktop, MOD } from './platform';
+import { choose, confirmModal } from './dialog';
+import { showMenu, type MenuItem } from './contextmenu';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -33,22 +35,33 @@ function h<K extends keyof HTMLElementTagNameMap>(
 
 // ---------------------------------------------------------------- toolbar
 
+// 20×20 icons drawn on one grid: 1.5px round-jointed strokes, solid parts at ~25% fill.
 const ICONS: Record<ToolName, string> = {
-  select: '<path d="M5 3l10 6.5-4.6 1 2.8 5.2-1.9 1-2.8-5.2L5 15z"/>',
-  line: '<path d="M4 16L16 4" stroke-width="1.8"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="4" r="1.6"/>',
-  wall: '<path d="M3 15V5h14v4H8v6z" fill-opacity=".35"/><path d="M3 15V5h14v4H8v6z" fill="none" stroke-width="1.4"/>',
-  rect: '<rect x="3.5" y="5.5" width="13" height="9" fill="none" stroke-width="1.6"/>',
-  ellipse: '<ellipse cx="10" cy="10" rx="7" ry="5" fill="none" stroke-width="1.6"/>',
-  poly: '<path d="M3 15l4-9 5 5 5-7" fill="none" stroke-width="1.6"/>',
-  text: '<path d="M4 5h12M10 5v11" fill="none" stroke-width="2"/>',
-  dim: '<path d="M3 7v8M17 7v8M3 11h14M2 13l2-4M16 13l2-4" fill="none" stroke-width="1.4"/>',
-  door: '<path d="M4 16h3M13 16h3M7 16V5" fill="none" stroke-width="1.6"/><path d="M7 5a11 11 0 0111 11" fill="none" stroke-width="1"/>',
-  window: '<path d="M2 8h4M14 8h4M2 12h4M14 12h4M6 7v6M14 7v6M6 9.3h8M6 10.7h8" fill="none" stroke-width="1.2"/>',
-  boundary: '<path d="M3 6l6-3 8 4-2 10-11-2z" fill="none" stroke-width="1.4" stroke-dasharray="3 2"/>',
-  calibrate: '<path d="M3 14L14 3l3 3L6 17z" fill="none" stroke-width="1.3"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
-  room: '<path d="M3 4h14v12H3z" fill="currentColor" fill-opacity=".18" stroke-width="1.4" stroke-dasharray="2 1.5"/><path d="M6.5 11h7M6.5 8.5h4" fill="none" stroke-width="1.4"/>',
-  pan: '<path d="M7 10V5.5a1.2 1.2 0 012.4 0V9m0-3.5V4.2a1.2 1.2 0 012.4 0V9m0-3.3a1.2 1.2 0 012.4 0V10m0-2.5a1.2 1.2 0 012.4 0v4.5c0 3-2 5-5 5h-1c-2 0-3-1-4-2.3L3.6 11.4a1.2 1.2 0 011.9-1.4L7 11.5" fill="none" stroke-width="1.3"/>',
+  select: '<path d="M5.5 3.2l9.6 6.4-4.4 1 2.7 4.8-1.9 1.1-2.7-4.8-3.3 3.2z" fill="currentColor" stroke-width="1.1"/>',
+  pan: '<path d="M7.2 10.5V5.6a1.25 1.25 0 012.5 0V9.5m0-4.6V3.9a1.25 1.25 0 012.5 0v5.6m0-4.4a1.25 1.25 0 012.5 0v5m0-2.6a1.25 1.25 0 012.5 0V12c0 3-2.2 5.2-5.2 5.2h-.8c-1.9 0-3-.9-4.1-2.3l-2.7-3.6a1.3 1.3 0 012-1.6l1.6 1.9"/>',
+  wall: '<path d="M3.5 16.5V3.5h13v4.2H7.7v8.8z" fill="currentColor" fill-opacity=".22"/>',
+  door: '<path d="M1.5 16.25h3M16 16.25h2.5" stroke-width="2.5" stroke-linecap="butt"/><path d="M4.5 16V4.5"/><path d="M4.5 4.5A11.5 11.5 0 0116 16" stroke-width="1.1"/>',
+  window: '<path d="M1.5 10h3M15.5 10h3" stroke-width="7" stroke-linecap="butt"/><path d="M4.5 7h11M4.5 13h11" stroke-width="1.1"/><path d="M4.5 10h11" stroke-width="1.5"/>',
+  room: '<path d="M3 3.5h14v13H9.5V11.5H3z" fill="currentColor" fill-opacity=".16"/><path d="M6.8 6.6h6.4M8.2 9h3.6" stroke-width="1.4"/>',
+  line: '<path d="M5 15L15 5"/><circle cx="4.5" cy="15.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="15.5" cy="4.5" r="1.6" fill="currentColor" stroke="none"/>',
+  poly: '<path d="M3 15.5l4-9.5 4.5 5.5L17 4"/><circle cx="7" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="11.5" cy="11.5" r="1.3" fill="currentColor" stroke="none"/>',
+  rect: '<rect x="3.5" y="5" width="13" height="10" rx=".6"/>',
+  ellipse: '<ellipse cx="10" cy="10" rx="7" ry="5.2"/>',
+  dim: '<path d="M3.5 5.5v9M16.5 5.5v9M3.5 10h13"/><path d="M2.4 11.1l2.2-2.2M15.4 11.1l2.2-2.2" stroke-width="1.3"/>',
+  text: '<path d="M4.5 5.5V4h11v1.5M10 4v12M7.8 16h4.4"/>',
+  boundary: '<path d="M3 6.5l6-3 8 4.2-2 9.3-11-2z" stroke-dasharray="2.6 2"/><circle cx="3" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="17" cy="7.7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none"/>',
+  calibrate: '<path d="M3 14L14 3l3 3L6 17z"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
 };
+const svg20 = (paths: string) =>
+  `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const iconSvg = (name: ToolName) => svg20(ICONS[name]);
+/** Icons used outside the tool palette (same grid and stroke). */
+const MORE_ICONS = {
+  import: '<path d="M5.5 3.5h6l3.5 3.5v9.5h-9.5z"/><path d="M11.5 3.5V7H15"/><path d="M10.25 9.5v5M8 12.3l2.25 2.2 2.25-2.2"/>',
+  house: '<path d="M3 9.5L10 3.8l7 5.7"/><path d="M5.2 8v8.5h9.6V8"/><path d="M8.6 16.5v-4.2h2.8v4.2"/>',
+  folder: '<path d="M3 6.2V5.3c0-.9.7-1.6 1.6-1.6h3.1l1.9 2h5.8c.9 0 1.6.7 1.6 1.6v7.4c0 .9-.7 1.6-1.6 1.6H4.6c-.9 0-1.6-.7-1.6-1.6z"/><path d="M3 8h14"/>',
+};
+
 export const TOOL_KEYS: Record<string, ToolName> = {
   v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', b: 'boundary', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
 };
@@ -64,9 +77,9 @@ function buildToolbar() {
     const div = h('div', { class: 'tool-group' });
     for (const t of g) {
       div.append(h('button', {
-        class: 'tool', 'data-tool': t, title: `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-label': TOOL_NAMES[t],
+        class: 'tool', 'data-tool': t, title: `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-label': `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-pressed': 'false',
         onclick: () => setTool(t),
-        innerHTML: `<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor">${ICONS[t]}</svg>`,
+        innerHTML: iconSvg(t),
       }));
     }
     bar.append(div);
@@ -75,7 +88,9 @@ function buildToolbar() {
 
 function refreshToolbar() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#toolbar .tool')) {
-    b.classList.toggle('active', b.dataset.tool === app.tool);
+    const on = b.dataset.tool === app.tool;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
   }
 }
 
@@ -83,6 +98,18 @@ function refreshToolbar() {
 
 const u = () => app.doc.units;
 const fmtF = (mm: number) => formatField(mm, u());
+
+/** Unit shown inside length fields (feet-and-inches values carry their own ' and "). */
+const unitHint = () => (u() === 'ft' ? '' : u());
+
+/** Wrap a field's input so a unit (after) or prefix (before) shows inside it, greyed. */
+function adorn(input: HTMLInputElement, opts: { unit?: string; prefix?: string }) {
+  if (!opts.unit && !opts.prefix) return input;
+  const w = h('span', { class: `adorned${opts.prefix ? ' has-prefix' : ''}` }, input);
+  if (opts.unit) w.dataset.unit = opts.unit;
+  if (opts.prefix) w.dataset.prefix = opts.prefix;
+  return w;
+}
 
 function lenField(label: string, key: string, value: number, apply: (mm: number) => void, opts: { min?: number } = {}) {
   const input = h('input', { type: 'text', value: fmtF(value), 'data-key': key, spellcheck: false });
@@ -97,20 +124,20 @@ function lenField(label: string, key: string, value: number, apply: (mm: number)
   };
   input.addEventListener('change', commitVal);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { commitVal(); input.select(); } });
-  return h('label', { class: 'field' }, h('span', {}, label), input);
+  return h('label', { class: 'field' }, h('span', {}, label), adorn(input, { unit: unitHint() }));
 }
 
-function numField(label: string, key: string, value: number, apply: (v: number) => void, suffix = '', step?: number) {
+function numField(label: string, key: string, value: number, apply: (v: number) => void, suffix = '', step?: number, prefix?: string) {
   const input = h('input', { type: 'number', value: String(+value.toFixed(4)), 'data-key': key, step: step ?? 'any' });
   input.addEventListener('change', () => {
     const v = parseFloat(input.value);
     if (isFinite(v)) apply(v);
   });
-  return h('label', { class: 'field' }, h('span', {}, suffix ? `${label} (${suffix})` : label), input);
+  return h('label', { class: 'field' }, h('span', {}, label), adorn(input, { unit: suffix, prefix }));
 }
 
 function readout(label: string, text: string) {
-  return h('div', { class: 'field readout' }, h('span', {}, label), h('output', {}, text));
+  return h('div', { class: 'readout' }, h('span', {}, label), h('output', {}, text));
 }
 
 function selectField<T extends string>(label: string, key: string, value: T, options: [T, string][], apply: (v: T) => void) {
@@ -122,7 +149,37 @@ function selectField<T extends string>(label: string, key: string, value: T, opt
 const section = (title: string, ...kids: (Node | null | false)[]) =>
   h('div', { class: 'section' }, h('h3', {}, title), ...kids);
 
-const edit = (fn: (s: Shape) => void) => mutate(() => selectedShapes().forEach(fn));
+/** The panel's title: what is selected (or which tool is in use), with its icon. */
+function panelHead(title: string, icon: ToolName | null, sub?: string) {
+  return h('div', { class: 'panel-head' },
+    h('span', { class: 'panel-icon', innerHTML: icon ? iconSvg(icon) : iconSvg('select') }),
+    h('div', { class: 'panel-title' }, h('h2', {}, title), sub ? h('p', {}, sub) : null));
+}
+
+const headSection = (head: Node, ...kids: (Node | null | false)[]) => h('div', { class: 'section head' }, head, ...kids);
+
+function shapeIcon(s: Shape): ToolName {
+  if (s.type === 'opening') return s.kind === 'window' ? 'window' : 'door';
+  return s.type;
+}
+
+/** Which collapsible panel sections are open (remembered between panel rebuilds and sessions). */
+const SECTIONS_KEY = 'sdraw.sections';
+const sectionOpen: Record<string, boolean> = (() => {
+  try { return JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}') ?? {}; } catch { return {}; }
+})();
+
+/** A section that can be folded away by clicking its title. */
+function foldable(id: string, title: string, defaultOpen: boolean, ...kids: (Node | null | false)[]) {
+  const d = h('details', { class: 'section', open: sectionOpen[id] ?? defaultOpen }, h('summary', {}, title), ...kids);
+  d.addEventListener('toggle', () => {
+    sectionOpen[id] = d.open;
+    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify(sectionOpen)); } catch { /* storage unavailable */ }
+  });
+  return d;
+}
+
+const edit = editSelection;
 
 // ---------------------------------------------------------------- properties panel
 
@@ -193,7 +250,7 @@ function geometryFields(s: Shape): Node[] {
         readout(s.closed ? 'Perimeter' : 'Length', formatLen(per, u())),
         s.closed ? readout('Area', areaText(polyArea(s.pts))) : null,
         s.closed ? h('div', { class: 'buttons' }, h('button', {
-          onclick: () => makeRoom(s.pts), title: 'Add a room (a floor in 3D) with this outline',
+          onclick: () => addRoom(s.pts, 'Room'), title: 'Add a room (a floor in 3D) with this outline',
         }, 'Make room from shape')) : null,
       ].filter(Boolean) as Node[];
     }
@@ -234,6 +291,11 @@ function geometryFields(s: Shape): Node[] {
       for (let i = 0; i < s.pts.length; i++) per += dist(s.pts[i], s.pts[(i + 1) % s.pts.length]);
       const name = h('input', { type: 'text', value: s.name, 'data-key': 'roomname' });
       name.addEventListener('change', () => edit((x) => { if (x.type === 'room') x.name = name.value.trim() || 'Room'; }));
+      // Enter names it and goes back to drawing; Esc goes back without renaming.
+      name.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') name.value = s.name;
+        if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('canvas').focus(); }
+      });
       return [
         h('label', { class: 'field' }, h('span', {}, 'Name'), name),
         materialField('Floor', 'rfloor', roomFloor(s), 'floor', (v) => edit((x) => { if (x.type === 'room') x.floor = v; })),
@@ -308,39 +370,31 @@ function styleFields(shapes: Shape[]): Node[] {
     inp.addEventListener('change', () => apply(inp.value));
     return inp;
   };
-  const out: Node[] = [
-    h('label', { class: 'field' }, h('span', {}, onlyText ? 'Colour' : 'Line colour'), color('stroke', st.stroke, (v) => setStyle({ stroke: v }))),
-  ];
-  if (!onlyText) {
-    out.push(selectField('Line weight', 'weight', String(st.strokeWidth),
-      [...new Set([...WEIGHTS, st.strokeWidth])].sort((a, b) => a - b).map((w) => [String(w), `${w} mm`] as [string, string]),
-      (v) => setStyle({ strokeWidth: parseFloat(v) })));
-    out.push(selectField<Dash>('Line style', 'dash', st.dash, [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']],
-      (v) => setStyle({ dash: v })));
-  }
+  const strokeField = h('label', { class: 'field' }, h('span', {}, onlyText ? 'Colour' : 'Line colour'), color('stroke', st.stroke, (v) => setStyle({ stroke: v })));
+  let fillField: Node = h('span');
   if (canFill) {
-    const fillOn = h('input', { type: 'checkbox', checked: !!st.fill, 'data-key': 'fillon' });
+    const fillOn = h('input', { type: 'checkbox', checked: !!st.fill, 'data-key': 'fillon', 'aria-label': 'Fill' });
     const fillColor = color('fill', st.fill ?? '#dddddd', (v) => setStyle({ fill: v }));
+    if (!st.fill) fillColor.classList.add('off');
     fillOn.addEventListener('change', () => setStyle({ fill: fillOn.checked ? fillColor.value : null }));
-    out.push(h('label', { class: 'field' }, h('span', {}, 'Fill'), h('span', { class: 'inline' }, fillOn, fillColor)));
+    fillField = h('label', { class: 'field' }, h('span', {}, 'Fill'), h('span', { class: 'inline' }, fillOn, fillColor));
   }
-  return out;
+  if (onlyText) return [strokeField];
+  return [
+    h('div', { class: 'row2' }, strokeField, fillField),
+    h('div', { class: 'row2' },
+      selectField('Line weight', 'weight', String(st.strokeWidth),
+        [...new Set([...WEIGHTS, st.strokeWidth])].sort((a, b) => a - b).map((w) => [String(w), `${w} mm`] as [string, string]),
+        (v) => setStyle({ strokeWidth: parseFloat(v) })),
+      selectField<Dash>('Line style', 'dash', st.dash, [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']],
+        (v) => setStyle({ dash: v }))),
+  ];
 }
 
 /** Materials usable for a purpose (wall/floor/roof), as select options. */
 function materialField(label: string, key: string, value: string, kind: 'wall' | 'floor' | 'roof', apply: (id: string) => void) {
   const mats = Object.values(app.doc.materials).filter((m) => m.kind === kind || m.kind === 'any' || m.id === value);
   return selectField(label, key, value, mats.map((m) => [m.id, m.name] as [string, string]), apply);
-}
-
-/** Turn a closed outline into a room on the Rooms layer (if there is one). */
-function makeRoom(pts: { x: number; y: number }[]) {
-  mutate(() => {
-    const r = addShape({ type: 'room', pts: pts.map((p) => ({ ...p })), name: 'Room' });
-    const rooms = app.doc.layers.find((l) => l.name === 'Rooms');
-    if (rooms) r.layer = rooms.id;
-    app.sel = new Set([r.id]);
-  });
 }
 
 function storeyFields(): Node[] {
@@ -357,7 +411,7 @@ function storeyFields(): Node[] {
   if (i < d.levels.length - 1) {
     // Roof over the parts of this storey that have nothing above them.
     const lr = lv.lowerRoof ?? { type: 'auto' as const, pitchDeg: 20 };
-    out.push(h('div', { class: 'row2' },
+    out.push(h('div', { class: 'row2 wide-first' },
       selectField<LowerRoofSettings['type']>('Roof below upper floor', 'lv-lr', lr.type,
         [['auto', 'Automatic'], ['none', 'None'], ['flat', 'Flat'], ['gable', 'Gable'], ['hip', 'Hip'], ['skillion', 'Lean-to']],
         (v) => set((l) => { l.lowerRoof = { ...lr, type: v }; })),
@@ -445,21 +499,27 @@ function materialsFields(): Node[] {
   });
 }
 
+const UNIT_OPTIONS = () => (Object.keys(UNIT_LABEL) as Units[]).map((k) => [k, UNIT_LABEL[k]] as [Units, string]);
+
+/** Change the drawing's units; switching between metric and imperial also picks a suitable grid and tool sizes. */
+function setUnits(v: Units) {
+  const d = app.doc;
+  mutate(() => {
+    const wasImperial = isImperial(d.units);
+    d.units = v;
+    if (wasImperial !== isImperial(v)) {
+      const g = defaultGrid(v);
+      d.grid = g.grid; d.gridMajor = g.major;
+      setUnitDefaults(v);
+    }
+  });
+}
+
 function docFields(): Node[] {
   const d = app.doc;
   const out: Node[] = [
-    selectField<Units>('Units', 'units', d.units, (Object.keys(UNIT_LABEL) as Units[]).map((k) => [k, UNIT_LABEL[k]]), (v) => {
-      mutate(() => {
-        const wasImperial = isImperial(d.units);
-        d.units = v;
-        if (wasImperial !== isImperial(v)) {
-          const g = defaultGrid(v);
-          d.grid = g.grid; d.gridMajor = g.major;
-          setUnitDefaults(v);
-        }
-      });
-    }),
-    numField('Scale  1 :', 'scale', d.scale, (v) => { if (v > 0) mutate(() => { d.scale = v; }); }, '', 1),
+    selectField<Units>('Units', 'units', d.units, UNIT_OPTIONS(), setUnits),
+    numField('Scale', 'scale', d.scale, (v) => { if (v > 0) mutate(() => { d.scale = v; }); }, '', 1, '1 :'),
     lenField('Grid spacing', 'grid', d.grid, (v) => mutate(() => { d.grid = v; }), { min: 0.1 }),
   ];
   return out;
@@ -467,19 +527,19 @@ function docFields(): Node[] {
 
 function toolFields(): Node[] {
   if (app.tool === 'wall') {
-    return [section('Wall tool',
+    return [headSection(panelHead('Wall tool', 'wall', 'For the next walls you draw'),
       lenField('Thickness', 'tool-thick', app.wallThickness, (v) => { app.wallThickness = v; changed(); }, { min: 1 }))];
   }
   if (app.tool === 'door' || app.tool === 'window') {
     const isDoor = app.tool === 'door';
-    return [section(isDoor ? 'Door tool' : 'Window tool',
+    return [headSection(panelHead(isDoor ? 'Door tool' : 'Window tool', isDoor ? 'door' : 'window', 'Click a wall to place one'),
       lenField('Width', 'tool-ow', isDoor ? app.doorWidth : app.windowWidth, (v) => {
         if (isDoor) app.doorWidth = v; else app.windowWidth = v;
         changed();
       }, { min: 10 }))];
   }
   if (app.tool === 'text') {
-    return [section('Text tool', numField('Size', 'tool-size', app.textSize, (v) => { if (v > 0) { app.textSize = v; changed(); } }, 'pt', 1))];
+    return [headSection(panelHead('Text tool', 'text', 'Click to place text'), numField('Size', 'tool-size', app.textSize, (v) => { if (v > 0) { app.textSize = v; changed(); } }, 'pt', 1))];
   }
   return [];
 }
@@ -498,14 +558,15 @@ function refreshProps() {
   panel.replaceChildren();
 
   if (!shapes.length) {
+    // The tool being used comes first; then the storey (used most), then settings set once.
     panel.append(
-      section('Drawing', ...docFields()), ...toolFields(),
-      section(`Storey: ${activeLevelOf(app.doc).name}`, ...storeyFields()),
-      section('Roof', ...roofFields()),
-      section('Land', ...landFields()),
-      h('details', { class: 'section', open: app.doc.underlays.some((x) => x.level === app.doc.activeLevel) },
-        h('summary', {}, 'Tracing underlays'), ...underlayFields()),
-      h('details', { class: 'section' }, h('summary', {}, 'Materials'), ...materialsFields()),
+      ...toolFields(),
+      foldable('storey', `Storey: ${activeLevelOf(app.doc).name}`, true, ...storeyFields()),
+      foldable('drawing', 'Drawing', true, ...docFields()),
+      foldable('roof', 'Roof', true, ...roofFields()),
+      foldable('land', 'Land', true, ...landFields()),
+      foldable('underlays', 'Tracing underlays', app.doc.underlays.some((x) => x.level === app.doc.activeLevel), ...underlayFields()),
+      foldable('materials', 'Materials', false, ...materialsFields()),
       h('div', { class: 'buttons' }, h('button', { onclick: () => run('view3d'), title: 'Show or hide the 3D view (F3)' },
         app.view3d === 'off' ? 'Show 3D view' : 'Hide 3D view')),
     );
@@ -513,13 +574,17 @@ function refreshProps() {
   } else {
     const types = new Set(shapes.map((s) => s.type));
     const title = shapes.length === 1 ? shapeLabel(shapes[0]) : types.size === 1
-      ? `${shapes.length} × ${TYPE_LABEL[shapes[0].type as ShapeType]}` : `${shapes.length} shapes`;
-    if (shapes.length === 1) panel.append(section(title, ...geometryFields(shapes[0])));
+      ? `${shapes.length} ${TYPE_LABEL[shapes[0].type as ShapeType].toLowerCase()}s` : `${shapes.length} shapes`;
+    const layerNames = [...new Set(shapes.map((s) => app.doc.layers.find((l) => l.id === s.layer)?.name ?? ''))];
+    const sub = [layerNames.length === 1 ? `${layerNames[0]} layer` : `${layerNames.length} layers`,
+      app.doc.levels.length > 1 ? activeLevelOf(app.doc).name : ''].filter(Boolean).join(' · ');
+    const head = panelHead(title, types.size === 1 ? shapeIcon(shapes[0]) : null, sub);
+    if (shapes.length === 1) panel.append(headSection(head, ...geometryFields(shapes[0])));
     else if (types.size === 1 && types.has('wall')) {
       const t = (shapes[0] as Extract<Shape, { type: 'wall' }>).thickness;
-      panel.append(section(title, lenField('Thickness', 'thick', t, (v) => { app.wallThickness = v; edit((x) => { if (x.type === 'wall') x.thickness = v; }); }, { min: 1 })));
-    } else panel.append(section(title));
-    panel.append(section('Style', ...styleFields(shapes)));
+      panel.append(headSection(head, lenField('Thickness', 'thick', t, (v) => { app.wallThickness = v; edit((x) => { if (x.type === 'wall') x.thickness = v; }); }, { min: 1 })));
+    } else panel.append(headSection(head));
+    panel.append(foldable('style', 'Style', true, ...styleFields(shapes)));
     const layerIds = new Set(shapes.map((s) => s.layer));
     panel.append(section('Arrange',
       selectField('Layer', 'layer', layerIds.size === 1 ? [...layerIds][0] : '', [
@@ -575,23 +640,29 @@ function refreshLevels() {
       onclick: () => setActiveLevel(l.id),
     },
     name,
-    h('span', { class: 'count', title: 'Floor level' }, formatLen(l.elevation, u())),
-    h('span', { class: 'count', title: 'Shapes on this storey' }, String(counts.get(l.id) ?? 0)),
+    h('span', { class: 'elev', title: 'Floor level' }, formatLen(l.elevation, u())),
+    h('span', { class: `count badge${counts.get(l.id) ? '' : ' zero'}`, title: 'Shapes on this storey' }, String(counts.get(l.id) ?? 0)),
     ));
   }
   ($('level-del') as HTMLButtonElement).disabled = d.levels.length <= 1;
 }
 
 function buildLevelsPanel() {
-  $('level-add').onclick = () => {
+  $('level-add').onclick = async () => {
     const top = app.doc.levels[app.doc.levels.length - 1];
     const hasWalls = app.doc.shapes.some((s) => s.level === top.id && s.type === 'wall');
-    addLevel(hasWalls && confirm(`Copy the walls, doors and windows of “${top.name}” onto the new storey?`));
+    if (!hasWalls) return addLevel(false);
+    const copy = await choose('Add a storey', `The new storey goes on top of “${top.name}”. Start it with a copy of that storey's walls, doors and windows?`, [
+      { label: 'Cancel', value: null },
+      { label: 'Empty storey', value: false },
+      { label: 'Copy walls', value: true, primary: true },
+    ]);
+    if (copy !== null) addLevel(copy);
   };
-  $('level-del').onclick = () => {
+  $('level-del').onclick = async () => {
     const l = activeLevelOf(app.doc);
     const n = app.doc.shapes.filter((s) => s.level === l.id).length;
-    if (n && !confirm(`Delete storey “${l.name}” and its ${n} shape${n === 1 ? '' : 's'}?`)) return;
+    if (n && !(await confirmModal('Delete storey', `Delete “${l.name}” and the ${n} shape${n === 1 ? '' : 's'} on it? You can undo this.`, 'Delete storey', { danger: true }))) return;
     deleteLevel(l.id);
   };
 }
@@ -632,10 +703,10 @@ function refreshLayers() {
       onclick: () => { app.doc.activeLayer = l.id; changed(); },
     },
     h('button', {
-      class: `icon${l.visible ? '' : ' off'}`, title: l.visible ? 'Hide layer' : 'Show layer',
+      class: `icon${l.visible ? '' : ' off'}`, title: l.visible ? 'Hide layer' : 'Show layer', 'aria-label': `${l.visible ? 'Hide' : 'Show'} layer ${l.name}`,
       innerHTML: l.visible
-        ? '<svg viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/></svg>'
-        : '<svg viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10zM3 3l14 14" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+        ? '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg>'
+        : '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 6.8C3.2 8.2 2.5 10 2.5 10s2.8 5 7.5 5c1.4 0 2.6-.4 3.6-1M8 5.3c.6-.2 1.3-.3 2-.3 4.7 0 7.5 5 7.5 5s-.6 1.1-1.7 2.3M3.5 3.5l13 13"/></svg>',
       onclick: (e: Event) => {
         e.stopPropagation();
         mutate(() => { l.visible = !l.visible; });
@@ -643,10 +714,10 @@ function refreshLayers() {
       },
     }),
     h('button', {
-      class: `icon${l.locked ? '' : ' off'}`, title: l.locked ? 'Unlock layer' : 'Lock layer',
+      class: `icon${l.locked ? '' : ' off'}`, title: l.locked ? 'Unlock layer' : 'Lock layer', 'aria-label': `${l.locked ? 'Unlock' : 'Lock'} layer ${l.name}`,
       innerHTML: l.locked
-        ? '<svg viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="1.5" fill="currentColor"/><path d="M7 9V6.5a3 3 0 016 0V9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'
-        : '<svg viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 9V6.5a3 3 0 015.8-1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+        ? '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.6" fill="currentColor"/><path d="M7 9V6.8a3 3 0 016 0V9"/></svg>'
+        : '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.6"/><path d="M7 9V6.8a3 3 0 015.8-1.1"/></svg>',
       onclick: (e: Event) => {
         e.stopPropagation();
         mutate(() => { l.locked = !l.locked; });
@@ -655,7 +726,7 @@ function refreshLayers() {
     }),
     name,
     selLayers.has(l.id) ? h('span', { class: 'dot', title: 'Contains selected shapes' }) : null,
-    h('span', { class: 'count' }, String(counts.get(l.id) ?? 0)),
+    h('span', { class: `count badge${counts.get(l.id) ? '' : ' zero'}`, title: 'Shapes on this layer' }, String(counts.get(l.id) ?? 0)),
     );
     list.append(row);
   }
@@ -666,10 +737,11 @@ function refreshLayers() {
 
 function buildLayersPanel() {
   $('layer-add').onclick = () => addLayer();
-  $('layer-del').onclick = () => {
+  $('layer-del').onclick = async () => {
     const l = activeLayer();
     const n = app.doc.shapes.filter((s) => s.layer === l.id).length;
-    if (n && !confirm(`Delete layer “${l.name}” and its ${n} shape${n === 1 ? '' : 's'}?`)) return;
+    const where = app.doc.levels.length > 1 ? ' (on every storey)' : '';
+    if (n && !(await confirmModal('Delete layer', `Delete layer “${l.name}” and the ${n} shape${n === 1 ? '' : 's'} on it${where}? You can undo this.`, 'Delete layer', { danger: true }))) return;
     deleteLayer(l.id);
   };
   $('layer-up').onclick = () => moveLayer(app.doc.activeLayer, 1);
@@ -702,6 +774,8 @@ function buildStatus() {
   }
   $('show-grid').onclick = () => run('toggleGrid');
   $('zoom-fit').onclick = () => run('zoomFit');
+  $('zoom-in').onclick = () => run('zoomIn');
+  $('zoom-out').onclick = () => run('zoomOut');
   onCursorMove((p) => {
     $('coords').textContent = p ? `X ${formatLen(p.x, u())}   Y ${formatLen(p.y, u())}` : '';
   });
@@ -727,17 +801,57 @@ function refreshStatus() {
   m.disabled = !label;
   if (!label) m.value = '';
   m.placeholder = label ? (label === 'Width, height' ? 'e.g. 3600, 2400' : label === 'Length' ? 'e.g. 3600 or 3.6m<90' : label === 'From end' ? 'e.g. 450' : 'e.g. 600') : '';
-  $('hint').textContent = t.hint();
-  $('snap-grid').classList.toggle('on', app.snap.grid);
-  $('snap-points').classList.toggle('on', app.snap.points);
-  $('snap-angles').classList.toggle('on', app.snap.angles);
-  $('show-grid').classList.toggle('on', app.showGrid);
+  const hint = t.hint();
+  $('hint').textContent = hint;
+  $('hint').title = hint; // the whole hint, when the status bar cuts it short
+  for (const [id, on] of [['snap-grid', app.snap.grid], ['snap-points', app.snap.points], ['snap-angles', app.snap.angles], ['show-grid', app.showGrid]] as const) {
+    $(id).classList.toggle('on', on);
+    $(id).setAttribute('aria-pressed', String(on));
+  }
   const actual = (96 / 25.4) / app.doc.scale;
   $('zoom').textContent = `${Math.round((app.view.z / actual) * 100)}%`;
-  $('zoom').title = `Zoom relative to printed size at 1:${app.doc.scale}`;
+  $('zoom-fit').title = `Zoom to fit (${$('zoom').textContent} of printed size at 1:${app.doc.scale})`;
   $('scale').textContent = `1:${app.doc.scale}`;
   $('active-layer').textContent = `${activeLevelOf(app.doc).name} · ${activeLayer().name}`;
-  $('active-layer').title = 'Storey · layer that new shapes go on';
+}
+
+// ---------------------------------------------------------------- empty drawing: how to start
+
+let welcomeUnits: HTMLSelectElement | null = null;
+
+function buildWelcome() {
+  const icon = (paths: string, cls = '') => h('span', { class: `welcome-icon${cls}`, innerHTML: svg20(paths) });
+  const action = (paths: string, title: string, text: string, onclick: () => void, key?: string, main = false) => h('button', { class: `action${main ? ' main' : ''}`, onclick },
+    icon(paths),
+    h('span', { class: 'action-text' }, h('strong', {}, title, key ? h('kbd', {}, key) : null), h('span', {}, text)));
+  welcomeUnits = h('select', { onchange: () => setUnits(welcomeUnits!.value as Units), 'aria-label': 'Units' },
+    ...UNIT_OPTIONS().map(([v, l]) => h('option', { value: v }, l)));
+  const card = h('div', { class: 'card', role: 'dialog', 'aria-label': 'Start a floor plan' },
+    h('h2', {}, 'Start a floor plan'),
+    h('p', { class: 'welcome-sub' }, 'Draw it, import one, or start from a sample.'),
+    action(ICONS.wall, 'Draw walls', 'Click to start, then click each corner. Type a length such as 3600 and press Enter for an exact size.', () => setTool('wall'), 'W', true),
+    action(MORE_ICONS.import, 'Import a plan…', 'A PDF from CAD (its walls are read automatically), or an image or PDF page to trace over.', () => run('importAny')),
+    h('div', { class: 'action samples' },
+      icon(MORE_ICONS.house),
+      h('span', { class: 'action-text' },
+        h('strong', {}, 'Open a sample house'),
+        h('span', { class: 'inline' },
+          h('button', { onclick: () => run('sample:bungalow') }, 'Bungalow'),
+          h('button', { onclick: () => run('sample:family-house') }, 'Two-storey family house')))),
+    action(MORE_ICONS.folder, 'Open a drawing…', 'An SDraw drawing (.sdraw) or a HouseRotator project (.house.json).', () => run('open')),
+    h('div', { class: 'welcome-foot' },
+      h('label', { class: 'units' }, h('span', {}, 'Units'), welcomeUnits),
+      h('span', { class: 'note' }, 'Press ', h('kbd', {}, '?'), ' for shortcuts')),
+  );
+  $('stage').append(h('div', { id: 'welcome', hidden: true }, card));
+}
+
+function refreshWelcome() {
+  const d = app.doc;
+  const empty = !d.shapes.length && !d.underlays.length;
+  const el = $('welcome');
+  el.hidden = !(empty && app.tool === 'select' && app.view3d !== 'only');
+  if (!el.hidden && welcomeUnits && document.activeElement !== welcomeUnits) welcomeUnits.value = d.units;
 }
 
 // ---------------------------------------------------------------- title / top bar
@@ -759,21 +873,38 @@ function buildTopbar() {
   const bar = $('topbar');
   if (isDesktop) { bar.remove(); return; }
   const btn = (label: string, cmd: string, title: string) => h('button', { onclick: () => run(cmd), title }, label);
+  /** A button that drops down a short menu (the browser has no native menu bar). */
+  const menuBtn = (label: string, title: string, items: () => MenuItem[]) => {
+    const b = h('button', { class: 'menu-btn', title, 'aria-haspopup': 'menu' }, label, h('span', { class: 'chev', 'aria-hidden': 'true' }));
+    b.addEventListener('click', () => {
+      const r = b.getBoundingClientRect();
+      showMenu({ x: r.left, y: r.bottom + 4 }, items());
+    });
+    return b;
+  };
   bar.append(
     h('strong', { class: 'brand' }, 'SDraw'),
-    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open an .sdraw drawing or HouseRotator .house.json (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
-    h('select', {
-      title: 'Open one of the sample houses',
-      onchange: (e: Event) => { const el = e.target as HTMLSelectElement; if (el.value) run(`sample:${el.value}`); el.value = ''; },
-    }, h('option', { value: '' }, 'Samples…'), h('option', { value: 'bungalow' }, 'Bungalow'), h('option', { value: 'family-house' }, 'Family house')),
-    btn('Import…', 'importAny', 'Import a PDF plan (auto-detect), an image to trace, or a DXF drawing'),
-    btn('Export SVG', 'exportSvg', 'Export SVG'), btn('Export PNG', 'exportPng', 'Export PNG'),
-    btn('Export .house.json', 'exportHouse', 'Export for HouseRotator'), btn('Export GLB', 'exportGlb', 'Export 3D model (GLB)'),
     h('span', { class: 'sep' }),
-    btn('3D', 'view3d', 'Show or hide the 3D view (F3)'),
+    btn('New', 'new', `New (${MOD}N)`), btn('Open…', 'open', `Open an .sdraw drawing or HouseRotator .house.json (${MOD}O)`), btn('Save', 'save', `Save (${MOD}S)`),
+    menuBtn('Samples', 'Open one of the sample houses', () => [
+      { label: 'Bungalow', action: () => run('sample:bungalow') },
+      { label: 'Two-storey family house', action: () => run('sample:family-house') },
+    ]),
+    h('span', { class: 'sep' }),
+    btn('Import…', 'importAny', 'Import a PDF plan (auto-detect), an image to trace, or a DXF drawing'),
+    menuBtn('Export', 'Export the drawing', () => [
+      { label: 'SVG image of the plan', action: () => run('exportSvg') },
+      { label: 'PNG image of the plan', action: () => run('exportPng') },
+      'sep',
+      { label: 'HouseRotator project (.house.json)', action: () => run('exportHouse') },
+      { label: '3D model (.glb)', action: () => run('exportGlb') },
+    ]),
     h('span', { class: 'sep' }),
     btn('Undo', 'undo', `Undo (${MOD}Z)`), btn('Redo', 'redo', `Redo (${MOD}⇧Z)`),
+    h('span', { class: 'sep' }),
+    btn('3D view', 'view3d', 'Show or hide the 3D view (F3)'),
     h('span', { id: 'doc-name' }),
+    h('button', { class: 'help-btn', onclick: () => run('shortcuts'), title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts' }, '?'),
   );
 }
 
@@ -783,12 +914,14 @@ export function initUI() {
   buildLayersPanel();
   buildLevelsPanel();
   buildStatus();
+  buildWelcome();
   let queued = false;
   onChange(() => {
     // Batch to one refresh per frame; lets focus settle when tabbing between fields.
     refreshToolbar();
     refreshStatus();
     refreshTitle();
+    refreshWelcome();
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {
