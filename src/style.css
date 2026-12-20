@@ -265,6 +265,11 @@ input[type=color].off { opacity: .45; }
 .layer-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: var(--s2); }
 .layer .rename { flex: 1; min-width: 0; height: 22px; padding: 0 5px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--input-bg); }
 .layer .count { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; min-width: 18px; text-align: right; }
+.layer .badge { min-width: 22px; padding: 1px 6px; border-radius: 9px; background: var(--hover); color: var(--text-2); text-align: center; line-height: 15px; }
+.layer .badge.zero { background: none; color: var(--text-3); }
+.layer.active .badge:not(.zero) { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); }
+.layer .elev { color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; margin-right: var(--s3); }
+#level-list .layer { padding-left: var(--s4); }
 .layer .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 2px; flex: none; }
 
 /* ------------------------------------------------------------------ status bar */

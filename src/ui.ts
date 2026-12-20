@@ -632,8 +632,8 @@ function refreshLevels() {
       onclick: () => setActiveLevel(l.id),
     },
     name,
-    h('span', { class: 'count', title: 'Floor level' }, formatLen(l.elevation, u())),
-    h('span', { class: 'count', title: 'Shapes on this storey' }, String(counts.get(l.id) ?? 0)),
+    h('span', { class: 'elev', title: 'Floor level' }, formatLen(l.elevation, u())),
+    h('span', { class: `count badge${counts.get(l.id) ? '' : ' zero'}`, title: 'Shapes on this storey' }, String(counts.get(l.id) ?? 0)),
     ));
   }
   ($('level-del') as HTMLButtonElement).disabled = d.levels.length <= 1;
@@ -695,10 +695,10 @@ function refreshLayers() {
       onclick: () => { app.doc.activeLayer = l.id; changed(); },
     },
     h('button', {
-      class: `icon${l.visible ? '' : ' off'}`, title: l.visible ? 'Hide layer' : 'Show layer',
+      class: `icon${l.visible ? '' : ' off'}`, title: l.visible ? 'Hide layer' : 'Show layer', 'aria-label': `${l.visible ? 'Hide' : 'Show'} layer ${l.name}`,
       innerHTML: l.visible
-        ? '<svg viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/></svg>'
-        : '<svg viewBox="0 0 20 20"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10zM3 3l14 14" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+        ? '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg>'
+        : '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 6.8C3.2 8.2 2.5 10 2.5 10s2.8 5 7.5 5c1.4 0 2.6-.4 3.6-1M8 5.3c.6-.2 1.3-.3 2-.3 4.7 0 7.5 5 7.5 5s-.6 1.1-1.7 2.3M3.5 3.5l13 13"/></svg>',
       onclick: (e: Event) => {
         e.stopPropagation();
         mutate(() => { l.visible = !l.visible; });
@@ -706,10 +706,10 @@ function refreshLayers() {
       },
     }),
     h('button', {
-      class: `icon${l.locked ? '' : ' off'}`, title: l.locked ? 'Unlock layer' : 'Lock layer',
+      class: `icon${l.locked ? '' : ' off'}`, title: l.locked ? 'Unlock layer' : 'Lock layer', 'aria-label': `${l.locked ? 'Unlock' : 'Lock'} layer ${l.name}`,
       innerHTML: l.locked
-        ? '<svg viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="1.5" fill="currentColor"/><path d="M7 9V6.5a3 3 0 016 0V9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>'
-        : '<svg viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 9V6.5a3 3 0 015.8-1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+        ? '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.6" fill="currentColor"/><path d="M7 9V6.8a3 3 0 016 0V9"/></svg>'
+        : '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.6"/><path d="M7 9V6.8a3 3 0 015.8-1.1"/></svg>',
       onclick: (e: Event) => {
         e.stopPropagation();
         mutate(() => { l.locked = !l.locked; });
@@ -718,7 +718,7 @@ function refreshLayers() {
     }),
     name,
     selLayers.has(l.id) ? h('span', { class: 'dot', title: 'Contains selected shapes' }) : null,
-    h('span', { class: 'count' }, String(counts.get(l.id) ?? 0)),
+    h('span', { class: `count badge${counts.get(l.id) ? '' : ' zero'}`, title: 'Shapes on this layer' }, String(counts.get(l.id) ?? 0)),
     );
     list.append(row);
   }
