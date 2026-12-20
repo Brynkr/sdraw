@@ -453,8 +453,7 @@ dialog.modal > .note { margin: 0; }
 
 /* ------------------------------------------------------------------ right-click menu */
 .ctx-menu {
-  position: fixed; z-index: 60; min-width: 210px; padding: 5px; background: color-mix(in srgb, var(--surface) 94%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4);
+  position: fixed; z-index: 60; min-width: 210px; padding: 5px; background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); animation: menu-in .08s ease-out;
 }
 @keyframes menu-in { from { opacity: 0; } }

@@ -62,6 +62,8 @@ Plain numbers use the drawing's units. You can add a unit to any value (`mm`, `c
 
 **Layers.** The highlighted layer receives new shapes. Picking a tool makes its layer the active one (Wall, Door and Window: Walls; Room: Rooms; Dimension: Dimensions; Text: Notes; Boundary: Site); click another layer to draw on that instead. The eye icon hides a layer and the padlock locks it. Double-click a name to rename it. To move shapes to another layer, select them and use the Layer dropdown in the properties panel.
 
+**Appearance.** SDraw follows the system's light or dark appearance. The drawing itself stays a white sheet in both, as it prints and exports.
+
 **Files.** Drawings are saved as `.sdraw` (readable JSON; 0.4 writes version 2, and older drawings are upgraded when opened). SVG and PNG export show the active storey.
 
 ## Development
