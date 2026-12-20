@@ -51,6 +51,9 @@ const ICONS: Record<ToolName, string> = {
   boundary: '<path d="M3 6.5l6-3 8 4.2-2 9.3-11-2z" stroke-dasharray="2.6 2"/><circle cx="3" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="17" cy="7.7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none"/>',
   calibrate: '<path d="M3 14L14 3l3 3L6 17z"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
 };
+const iconSvg = (name: ToolName) =>
+  `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
 export const TOOL_KEYS: Record<string, ToolName> = {
   v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', b: 'boundary', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
 };
@@ -68,7 +71,7 @@ function buildToolbar() {
       div.append(h('button', {
         class: 'tool', 'data-tool': t, title: `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-label': `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-pressed': 'false',
         onclick: () => setTool(t),
-        innerHTML: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[t]}</svg>`,
+        innerHTML: iconSvg(t),
       }));
     }
     bar.append(div);
@@ -88,6 +91,18 @@ function refreshToolbar() {
 const u = () => app.doc.units;
 const fmtF = (mm: number) => formatField(mm, u());
 
+/** Unit shown inside length fields (feet-and-inches values carry their own ' and "). */
+const unitHint = () => (u() === 'ft' ? '' : u());
+
+/** Wrap a field's input so a unit (after) or prefix (before) shows inside it, greyed. */
+function adorn(input: HTMLInputElement, opts: { unit?: string; prefix?: string }) {
+  if (!opts.unit && !opts.prefix) return input;
+  const w = h('span', { class: `adorned${opts.prefix ? ' has-prefix' : ''}` }, input);
+  if (opts.unit) w.dataset.unit = opts.unit;
+  if (opts.prefix) w.dataset.prefix = opts.prefix;
+  return w;
+}
+
 function lenField(label: string, key: string, value: number, apply: (mm: number) => void, opts: { min?: number } = {}) {
   const input = h('input', { type: 'text', value: fmtF(value), 'data-key': key, spellcheck: false });
   const commitVal = () => {
@@ -101,20 +116,20 @@ function lenField(label: string, key: string, value: number, apply: (mm: number)
   };
   input.addEventListener('change', commitVal);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { commitVal(); input.select(); } });
-  return h('label', { class: 'field' }, h('span', {}, label), input);
+  return h('label', { class: 'field' }, h('span', {}, label), adorn(input, { unit: unitHint() }));
 }
 
-function numField(label: string, key: string, value: number, apply: (v: number) => void, suffix = '', step?: number) {
+function numField(label: string, key: string, value: number, apply: (v: number) => void, suffix = '', step?: number, prefix?: string) {
   const input = h('input', { type: 'number', value: String(+value.toFixed(4)), 'data-key': key, step: step ?? 'any' });
   input.addEventListener('change', () => {
     const v = parseFloat(input.value);
     if (isFinite(v)) apply(v);
   });
-  return h('label', { class: 'field' }, h('span', {}, suffix ? `${label} (${suffix})` : label), input);
+  return h('label', { class: 'field' }, h('span', {}, label), adorn(input, { unit: suffix, prefix }));
 }
 
 function readout(label: string, text: string) {
-  return h('div', { class: 'field readout' }, h('span', {}, label), h('output', {}, text));
+  return h('div', { class: 'readout' }, h('span', {}, label), h('output', {}, text));
 }
 
 function selectField<T extends string>(label: string, key: string, value: T, options: [T, string][], apply: (v: T) => void) {
@@ -125,6 +140,20 @@ function selectField<T extends string>(label: string, key: string, value: T, opt
 
 const section = (title: string, ...kids: (Node | null | false)[]) =>
   h('div', { class: 'section' }, h('h3', {}, title), ...kids);
+
+/** The panel's title: what is selected (or which tool is in use), with its icon. */
+function panelHead(title: string, icon: ToolName | null, sub?: string) {
+  return h('div', { class: 'panel-head' },
+    h('span', { class: 'panel-icon', innerHTML: icon ? iconSvg(icon) : iconSvg('select') }),
+    h('div', { class: 'panel-title' }, h('h2', {}, title), sub ? h('p', {}, sub) : null));
+}
+
+const headSection = (head: Node, ...kids: (Node | null | false)[]) => h('div', { class: 'section head' }, head, ...kids);
+
+function shapeIcon(s: Shape): ToolName {
+  if (s.type === 'opening') return s.kind === 'window' ? 'window' : 'door';
+  return s.type;
+}
 
 /** Which collapsible panel sections are open (remembered between panel rebuilds and sessions). */
 const SECTIONS_KEY = 'sdraw.sections';
@@ -333,23 +362,25 @@ function styleFields(shapes: Shape[]): Node[] {
     inp.addEventListener('change', () => apply(inp.value));
     return inp;
   };
-  const out: Node[] = [
-    h('label', { class: 'field' }, h('span', {}, onlyText ? 'Colour' : 'Line colour'), color('stroke', st.stroke, (v) => setStyle({ stroke: v }))),
-  ];
-  if (!onlyText) {
-    out.push(selectField('Line weight', 'weight', String(st.strokeWidth),
-      [...new Set([...WEIGHTS, st.strokeWidth])].sort((a, b) => a - b).map((w) => [String(w), `${w} mm`] as [string, string]),
-      (v) => setStyle({ strokeWidth: parseFloat(v) })));
-    out.push(selectField<Dash>('Line style', 'dash', st.dash, [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']],
-      (v) => setStyle({ dash: v })));
-  }
+  const strokeField = h('label', { class: 'field' }, h('span', {}, onlyText ? 'Colour' : 'Line colour'), color('stroke', st.stroke, (v) => setStyle({ stroke: v })));
+  let fillField: Node = h('span');
   if (canFill) {
-    const fillOn = h('input', { type: 'checkbox', checked: !!st.fill, 'data-key': 'fillon' });
+    const fillOn = h('input', { type: 'checkbox', checked: !!st.fill, 'data-key': 'fillon', 'aria-label': 'Fill' });
     const fillColor = color('fill', st.fill ?? '#dddddd', (v) => setStyle({ fill: v }));
+    if (!st.fill) fillColor.classList.add('off');
     fillOn.addEventListener('change', () => setStyle({ fill: fillOn.checked ? fillColor.value : null }));
-    out.push(h('label', { class: 'field' }, h('span', {}, 'Fill'), h('span', { class: 'inline' }, fillOn, fillColor)));
+    fillField = h('label', { class: 'field' }, h('span', {}, 'Fill'), h('span', { class: 'inline' }, fillOn, fillColor));
   }
-  return out;
+  if (onlyText) return [strokeField];
+  return [
+    h('div', { class: 'row2' }, strokeField, fillField),
+    h('div', { class: 'row2' },
+      selectField('Line weight', 'weight', String(st.strokeWidth),
+        [...new Set([...WEIGHTS, st.strokeWidth])].sort((a, b) => a - b).map((w) => [String(w), `${w} mm`] as [string, string]),
+        (v) => setStyle({ strokeWidth: parseFloat(v) })),
+      selectField<Dash>('Line style', 'dash', st.dash, [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']],
+        (v) => setStyle({ dash: v }))),
+  ];
 }
 
 /** Materials usable for a purpose (wall/floor/roof), as select options. */
@@ -372,7 +403,7 @@ function storeyFields(): Node[] {
   if (i < d.levels.length - 1) {
     // Roof over the parts of this storey that have nothing above them.
     const lr = lv.lowerRoof ?? { type: 'auto' as const, pitchDeg: 20 };
-    out.push(h('div', { class: 'row2' },
+    out.push(h('div', { class: 'row2 wide-first' },
       selectField<LowerRoofSettings['type']>('Roof below upper floor', 'lv-lr', lr.type,
         [['auto', 'Automatic'], ['none', 'None'], ['flat', 'Flat'], ['gable', 'Gable'], ['hip', 'Hip'], ['skillion', 'Lean-to']],
         (v) => set((l) => { l.lowerRoof = { ...lr, type: v }; })),
@@ -480,7 +511,7 @@ function docFields(): Node[] {
   const d = app.doc;
   const out: Node[] = [
     selectField<Units>('Units', 'units', d.units, UNIT_OPTIONS(), setUnits),
-    numField('Scale  1 :', 'scale', d.scale, (v) => { if (v > 0) mutate(() => { d.scale = v; }); }, '', 1),
+    numField('Scale', 'scale', d.scale, (v) => { if (v > 0) mutate(() => { d.scale = v; }); }, '', 1, '1 :'),
     lenField('Grid spacing', 'grid', d.grid, (v) => mutate(() => { d.grid = v; }), { min: 0.1 }),
   ];
   return out;
@@ -488,19 +519,19 @@ function docFields(): Node[] {
 
 function toolFields(): Node[] {
   if (app.tool === 'wall') {
-    return [section('Wall tool',
+    return [headSection(panelHead('Wall tool', 'wall', 'For the next walls you draw'),
       lenField('Thickness', 'tool-thick', app.wallThickness, (v) => { app.wallThickness = v; changed(); }, { min: 1 }))];
   }
   if (app.tool === 'door' || app.tool === 'window') {
     const isDoor = app.tool === 'door';
-    return [section(isDoor ? 'Door tool' : 'Window tool',
+    return [headSection(panelHead(isDoor ? 'Door tool' : 'Window tool', isDoor ? 'door' : 'window', 'Click a wall to place one'),
       lenField('Width', 'tool-ow', isDoor ? app.doorWidth : app.windowWidth, (v) => {
         if (isDoor) app.doorWidth = v; else app.windowWidth = v;
         changed();
       }, { min: 10 }))];
   }
   if (app.tool === 'text') {
-    return [section('Text tool', numField('Size', 'tool-size', app.textSize, (v) => { if (v > 0) { app.textSize = v; changed(); } }, 'pt', 1))];
+    return [headSection(panelHead('Text tool', 'text', 'Click to place text'), numField('Size', 'tool-size', app.textSize, (v) => { if (v > 0) { app.textSize = v; changed(); } }, 'pt', 1))];
   }
   return [];
 }
@@ -535,12 +566,16 @@ function refreshProps() {
   } else {
     const types = new Set(shapes.map((s) => s.type));
     const title = shapes.length === 1 ? shapeLabel(shapes[0]) : types.size === 1
-      ? `${shapes.length} × ${TYPE_LABEL[shapes[0].type as ShapeType]}` : `${shapes.length} shapes`;
-    if (shapes.length === 1) panel.append(section(title, ...geometryFields(shapes[0])));
+      ? `${shapes.length} ${TYPE_LABEL[shapes[0].type as ShapeType].toLowerCase()}s` : `${shapes.length} shapes`;
+    const layerNames = [...new Set(shapes.map((s) => app.doc.layers.find((l) => l.id === s.layer)?.name ?? ''))];
+    const sub = [layerNames.length === 1 ? `${layerNames[0]} layer` : `${layerNames.length} layers`,
+      app.doc.levels.length > 1 ? activeLevelOf(app.doc).name : ''].filter(Boolean).join(' · ');
+    const head = panelHead(title, types.size === 1 ? shapeIcon(shapes[0]) : null, sub);
+    if (shapes.length === 1) panel.append(headSection(head, ...geometryFields(shapes[0])));
     else if (types.size === 1 && types.has('wall')) {
       const t = (shapes[0] as Extract<Shape, { type: 'wall' }>).thickness;
-      panel.append(section(title, lenField('Thickness', 'thick', t, (v) => { app.wallThickness = v; edit((x) => { if (x.type === 'wall') x.thickness = v; }); }, { min: 1 })));
-    } else panel.append(section(title));
+      panel.append(headSection(head, lenField('Thickness', 'thick', t, (v) => { app.wallThickness = v; edit((x) => { if (x.type === 'wall') x.thickness = v; }); }, { min: 1 })));
+    } else panel.append(headSection(head));
     panel.append(foldable('style', 'Style', true, ...styleFields(shapes)));
     const layerIds = new Set(shapes.map((s) => s.layer));
     panel.append(section('Arrange',
