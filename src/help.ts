@@ -57,6 +57,20 @@ function groups(): [string, Row[]][] {
   ];
 }
 
+/** Words in a shortcut that are keys to press (drawn as key caps); the rest stays text. */
+const KEY = /^(Enter|Esc|Tab|Shift|Alt|Backspace|Delete|Space|Option|⌥|F\d+|\?|[A-Z0-9]|(Ctrl\+|⌘|⇧|Shift\+)+\S+)$/;
+
+function keyLabel(el: HTMLElement, text: string) {
+  const words = text.split(/(\s+)/);
+  for (const w of words) {
+    if (KEY.test(w)) {
+      const k = document.createElement('kbd');
+      k.textContent = w;
+      el.append(k);
+    } else el.append(w.trim() ? w : ' ');
+  }
+}
+
 let open: { close(): void } | null = null;
 
 export function showShortcuts() {
@@ -73,7 +87,7 @@ export function showShortcuts() {
     if (title === 'Tools') dl.className = 'two';
     for (const [k, what] of rows) {
       const dt = document.createElement('dt');
-      dt.textContent = k;
+      keyLabel(dt, k);
       const dd = document.createElement('dd');
       dd.textContent = what;
       dl.append(dt, dd);

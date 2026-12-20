@@ -51,8 +51,15 @@ const ICONS: Record<ToolName, string> = {
   boundary: '<path d="M3 6.5l6-3 8 4.2-2 9.3-11-2z" stroke-dasharray="2.6 2"/><circle cx="3" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="17" cy="7.7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none"/>',
   calibrate: '<path d="M3 14L14 3l3 3L6 17z"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
 };
-const iconSvg = (name: ToolName) =>
-  `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const svg20 = (paths: string) =>
+  `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const iconSvg = (name: ToolName) => svg20(ICONS[name]);
+/** Icons used outside the tool palette (same grid and stroke). */
+const MORE_ICONS = {
+  import: '<path d="M5.5 3.5h6l3.5 3.5v9.5h-9.5z"/><path d="M11.5 3.5V7H15"/><path d="M10.25 9.5v5M8 12.3l2.25 2.2 2.25-2.2"/>',
+  house: '<path d="M3 9.5L10 3.8l7 5.7"/><path d="M5.2 8v8.5h9.6V8"/><path d="M8.6 16.5v-4.2h2.8v4.2"/>',
+  folder: '<path d="M3 6.2V5.3c0-.9.7-1.6 1.6-1.6h3.1l1.9 2h5.8c.9 0 1.6.7 1.6 1.6v7.4c0 .9-.7 1.6-1.6 1.6H4.6c-.9 0-1.6-.7-1.6-1.6z"/><path d="M3 8h14"/>',
+};
 
 export const TOOL_KEYS: Record<string, ToolName> = {
   v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', b: 'boundary', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
@@ -812,22 +819,28 @@ function refreshStatus() {
 let welcomeUnits: HTMLSelectElement | null = null;
 
 function buildWelcome() {
-  const action = (title: string, text: string, onclick: () => void, key?: string) => h('button', { class: 'action', onclick },
-    h('strong', {}, title, key ? h('kbd', {}, key) : null), h('span', {}, text));
-  welcomeUnits = h('select', { onchange: () => setUnits(welcomeUnits!.value as Units) },
+  const icon = (paths: string, cls = '') => h('span', { class: `welcome-icon${cls}`, innerHTML: svg20(paths) });
+  const action = (paths: string, title: string, text: string, onclick: () => void, key?: string, main = false) => h('button', { class: `action${main ? ' main' : ''}`, onclick },
+    icon(paths),
+    h('span', { class: 'action-text' }, h('strong', {}, title, key ? h('kbd', {}, key) : null), h('span', {}, text)));
+  welcomeUnits = h('select', { onchange: () => setUnits(welcomeUnits!.value as Units), 'aria-label': 'Units' },
     ...UNIT_OPTIONS().map(([v, l]) => h('option', { value: v }, l)));
   const card = h('div', { class: 'card', role: 'dialog', 'aria-label': 'Start a floor plan' },
     h('h2', {}, 'Start a floor plan'),
-    action('Draw walls', 'Click to start, then click each corner. Type a length such as 3600 and press Enter for an exact size.', () => setTool('wall'), 'W'),
-    action('Import a plan…', 'A PDF from CAD (its walls are read automatically), or an image or PDF page to trace over.', () => run('importAny')),
+    h('p', { class: 'welcome-sub' }, 'Draw it, import one, or start from a sample.'),
+    action(ICONS.wall, 'Draw walls', 'Click to start, then click each corner. Type a length such as 3600 and press Enter for an exact size.', () => setTool('wall'), 'W', true),
+    action(MORE_ICONS.import, 'Import a plan…', 'A PDF from CAD (its walls are read automatically), or an image or PDF page to trace over.', () => run('importAny')),
     h('div', { class: 'action samples' },
-      h('strong', {}, 'Open a sample house'),
-      h('span', { class: 'inline' },
-        h('button', { onclick: () => run('sample:bungalow') }, 'Bungalow'),
-        h('button', { onclick: () => run('sample:family-house') }, 'Two-storey family house'))),
-    action('Open a drawing…', 'An SDraw drawing (.sdraw) or a HouseRotator project (.house.json).', () => run('open')),
-    h('label', { class: 'units' }, h('span', {}, 'Units'), welcomeUnits),
-    h('p', { class: 'note' }, 'Press ', h('kbd', {}, '?'), ' to see every keyboard shortcut.'),
+      icon(MORE_ICONS.house),
+      h('span', { class: 'action-text' },
+        h('strong', {}, 'Open a sample house'),
+        h('span', { class: 'inline' },
+          h('button', { onclick: () => run('sample:bungalow') }, 'Bungalow'),
+          h('button', { onclick: () => run('sample:family-house') }, 'Two-storey family house')))),
+    action(MORE_ICONS.folder, 'Open a drawing…', 'An SDraw drawing (.sdraw) or a HouseRotator project (.house.json).', () => run('open')),
+    h('div', { class: 'welcome-foot' },
+      h('label', { class: 'units' }, h('span', {}, 'Units'), welcomeUnits),
+      h('span', { class: 'note' }, 'Press ', h('kbd', {}, '?'), ' for shortcuts')),
   );
   $('stage').append(h('div', { id: 'welcome', hidden: true }, card));
 }

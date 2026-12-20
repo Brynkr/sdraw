@@ -28,6 +28,7 @@
   --on-accent: #ffffff;
   --danger: #cf222e;
   --danger-soft: #fdecec;
+  --danger-fill: #cf222e;
   --focus-ring: 0 0 0 3px rgba(15, 111, 232, .25);
   --scroll-thumb: rgba(0, 0, 0, .2);
   /* elevation */
@@ -74,6 +75,7 @@
     --accent-text: #7db4ff;
     --danger: #ff6b6b;
     --danger-soft: rgba(255, 107, 107, .14);
+    --danger-fill: #d93a40;
     --focus-ring: 0 0 0 3px rgba(71, 149, 248, .38);
     --scroll-thumb: rgba(255, 255, 255, .22);
     --shadow-1: 0 1px 1.5px rgba(0, 0, 0, .3);
@@ -119,8 +121,8 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .buttons button.danger:hover, .modal-actions button.danger:not(.primary):hover:not(:disabled) { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong)); }
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
 .modal-actions button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-.modal-actions button.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
-.modal-actions button.primary.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger), #000 10%); }
+.modal-actions button.primary.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
+.modal-actions button.primary.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-fill), #000 10%); }
 button:disabled { opacity: .5; }
 
 /* Text fields and selects */
@@ -339,18 +341,20 @@ input[type=color].off { opacity: .45; }
 /* ------------------------------------------------------------------ dialogs and toasts */
 dialog.modal {
   border: none; border-radius: var(--r-xl); padding: var(--s7) 22px 18px; width: 440px; max-width: calc(100vw - 40px); max-height: calc(100vh - 60px);
-  overflow: auto; box-shadow: var(--shadow-modal); color: var(--text); background: var(--surface);
+  overflow: hidden; box-shadow: var(--shadow-modal); color: var(--text); background: var(--surface);
 }
+dialog.modal[open] { display: flex; flex-direction: column; }
 dialog.modal[open] { animation: modal-in .14s ease-out; }
 @keyframes modal-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
 dialog.modal.wide { width: 760px; }
 dialog.modal::backdrop { background: var(--backdrop); }
 dialog.modal h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 var(--s2); letter-spacing: -.01em; }
 dialog.modal > .note { margin: 0; }
-.modal-body { margin: var(--s5) 0 var(--s7); }
+.modal-body { margin: var(--s5) -22px var(--s7); padding: 0 22px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .modal-body .field { margin-bottom: var(--s5); }
 .modal-body .field > span { font-size: var(--fs-sm); }
-.modal-actions { display: flex; justify-content: flex-end; gap: var(--s4); }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--s4); flex: none; }
+.modal-actions:empty { display: none; }
 .modal-actions button { min-width: 80px; height: 28px; padding: 0 14px; }
 .modal-body .message { margin: 0 0 var(--s4); line-height: 1.5; white-space: pre-line; }
 .check-list { max-height: 180px; overflow: auto; border: 1px solid var(--input-border); border-radius: var(--r-lg); padding: var(--s3) var(--s4); background: var(--input-bg); }
@@ -382,26 +386,36 @@ dialog.modal > .note { margin: 0; }
 .side > span { font-size: var(--fs-sm); font-weight: 600; }
 
 /* ------------------------------------------------------------------ empty drawing: how to start */
-#welcome { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 3; }
+#welcome { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 3; padding: var(--s6); }
 #welcome[hidden] { display: none; }
-#welcome .card { pointer-events: auto; width: 380px; max-width: calc(100% - 32px); background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); padding: 16px 18px 10px; }
-#welcome h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 var(--s4); }
-#welcome .action { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-lg); padding: 8px 10px; margin: 0 0 6px; }
-#welcome button.action:hover { border-color: var(--accent-border); background: var(--accent-soft); }
+#welcome .card { pointer-events: auto; width: 400px; max-width: 100%; max-height: 100%; overflow: auto; background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); padding: 18px 16px 12px; }
+#welcome h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0 4px 2px; letter-spacing: -.01em; }
+#welcome .welcome-sub { margin: 0 4px 12px; color: var(--text-2); font-size: var(--fs-sm); }
+#welcome .action { display: flex; align-items: flex-start; gap: var(--s5); width: 100%; text-align: left; border: 1px solid transparent; background: none; border-radius: var(--r-lg); padding: 8px; margin: 0 0 2px; }
+#welcome button.action:hover { background: var(--hover); }
+#welcome button.action:active { background: var(--pressed); }
+#welcome .welcome-icon { width: 34px; height: 34px; flex: none; border-radius: var(--r-lg); display: grid; place-items: center; background: var(--hover); color: var(--text-2); }
+#welcome .welcome-icon svg { width: 20px; height: 20px; }
+#welcome .action.main .welcome-icon { background: var(--accent); color: var(--on-accent); }
+#welcome .action-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 1px; }
 #welcome .action strong { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-#welcome .action > span { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.35; }
-#welcome .samples .inline { display: flex; gap: 6px; margin-top: 4px; }
+#welcome .action-text > span { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.4; }
+#welcome .samples .inline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 #welcome .samples button { font-size: var(--fs-sm); height: 24px; }
-#welcome .units { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; color: var(--text-2); }
+#welcome .welcome-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); margin: var(--s4) 4px 0; padding-top: var(--s4); border-top: 1px solid var(--separator); }
+#welcome .welcome-foot .note { margin: 0; }
+#welcome .units { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-2); }
 #welcome .units select { width: auto; }
 
 /* ------------------------------------------------------------------ keyboard shortcut sheet */
-.shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 4px 24px; }
-.shortcuts h3 { margin: 10px 0 6px; }
-.shortcuts dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 12.5px; }
+.shortcuts { columns: 2 300px; column-gap: 36px; }
+.shortcuts section { break-inside: avoid; padding-bottom: var(--s5); }
+.shortcuts h3 { margin: 0 0 var(--s4); }
+.shortcuts dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; font-size: 12.5px; align-items: baseline; }
 .shortcuts dl.two { grid-template-columns: max-content 1fr max-content 1fr; }
-.shortcuts dt { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
-.shortcuts dd { margin: 0; color: var(--text-2); }
+.shortcuts dt { font-variant-numeric: tabular-nums; font-weight: 500; white-space: nowrap; }
+.shortcuts dt kbd { margin-right: 2px; }
+.shortcuts dd { margin: 0; color: var(--text-2); line-height: 1.4; }
 
 /* ------------------------------------------------------------------ right-click menu */
 .ctx-menu {
