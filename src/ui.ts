@@ -34,21 +34,22 @@ function h<K extends keyof HTMLElementTagNameMap>(
 
 // ---------------------------------------------------------------- toolbar
 
+// 20×20 icons drawn on one grid: 1.5px round-jointed strokes, solid parts at ~25% fill.
 const ICONS: Record<ToolName, string> = {
-  select: '<path d="M5 3l10 6.5-4.6 1 2.8 5.2-1.9 1-2.8-5.2L5 15z"/>',
-  line: '<path d="M4 16L16 4" stroke-width="1.8"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="4" r="1.6"/>',
-  wall: '<path d="M3 15V5h14v4H8v6z" fill-opacity=".35"/><path d="M3 15V5h14v4H8v6z" fill="none" stroke-width="1.4"/>',
-  rect: '<rect x="3.5" y="5.5" width="13" height="9" fill="none" stroke-width="1.6"/>',
-  ellipse: '<ellipse cx="10" cy="10" rx="7" ry="5" fill="none" stroke-width="1.6"/>',
-  poly: '<path d="M3 15l4-9 5 5 5-7" fill="none" stroke-width="1.6"/>',
-  text: '<path d="M4 5h12M10 5v11" fill="none" stroke-width="2"/>',
-  dim: '<path d="M3 7v8M17 7v8M3 11h14M2 13l2-4M16 13l2-4" fill="none" stroke-width="1.4"/>',
-  door: '<path d="M4 16h3M13 16h3M7 16V5" fill="none" stroke-width="1.6"/><path d="M7 5a11 11 0 0111 11" fill="none" stroke-width="1"/>',
-  window: '<path d="M2 8h4M14 8h4M2 12h4M14 12h4M6 7v6M14 7v6M6 9.3h8M6 10.7h8" fill="none" stroke-width="1.2"/>',
-  boundary: '<path d="M3 6l6-3 8 4-2 10-11-2z" fill="none" stroke-width="1.4" stroke-dasharray="3 2"/>',
-  calibrate: '<path d="M3 14L14 3l3 3L6 17z" fill="none" stroke-width="1.3"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
-  room: '<path d="M3 4h14v12H3z" fill="currentColor" fill-opacity=".18" stroke-width="1.4" stroke-dasharray="2 1.5"/><path d="M6.5 11h7M6.5 8.5h4" fill="none" stroke-width="1.4"/>',
-  pan: '<path d="M7 10V5.5a1.2 1.2 0 012.4 0V9m0-3.5V4.2a1.2 1.2 0 012.4 0V9m0-3.3a1.2 1.2 0 012.4 0V10m0-2.5a1.2 1.2 0 012.4 0v4.5c0 3-2 5-5 5h-1c-2 0-3-1-4-2.3L3.6 11.4a1.2 1.2 0 011.9-1.4L7 11.5" fill="none" stroke-width="1.3"/>',
+  select: '<path d="M5.5 3.2l9.6 6.4-4.4 1 2.7 4.8-1.9 1.1-2.7-4.8-3.3 3.2z" fill="currentColor" stroke-width="1.1"/>',
+  pan: '<path d="M7.2 10.5V5.6a1.25 1.25 0 012.5 0V9.5m0-4.6V3.9a1.25 1.25 0 012.5 0v5.6m0-4.4a1.25 1.25 0 012.5 0v5m0-2.6a1.25 1.25 0 012.5 0V12c0 3-2.2 5.2-5.2 5.2h-.8c-1.9 0-3-.9-4.1-2.3l-2.7-3.6a1.3 1.3 0 012-1.6l1.6 1.9"/>',
+  wall: '<path d="M3.5 16.5V3.5h13v4.2H7.7v8.8z" fill="currentColor" fill-opacity=".22"/>',
+  door: '<path d="M1.5 16.25h3M16 16.25h2.5" stroke-width="2.5" stroke-linecap="butt"/><path d="M4.5 16V4.5"/><path d="M4.5 4.5A11.5 11.5 0 0116 16" stroke-width="1.1"/>',
+  window: '<path d="M1.5 10h3M15.5 10h3" stroke-width="7" stroke-linecap="butt"/><path d="M4.5 7h11M4.5 13h11" stroke-width="1.1"/><path d="M4.5 10h11" stroke-width="1.5"/>',
+  room: '<path d="M3 3.5h14v13H9.5V11.5H3z" fill="currentColor" fill-opacity=".16"/><path d="M6.8 6.6h6.4M8.2 9h3.6" stroke-width="1.4"/>',
+  line: '<path d="M5 15L15 5"/><circle cx="4.5" cy="15.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="15.5" cy="4.5" r="1.6" fill="currentColor" stroke="none"/>',
+  poly: '<path d="M3 15.5l4-9.5 4.5 5.5L17 4"/><circle cx="7" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="11.5" cy="11.5" r="1.3" fill="currentColor" stroke="none"/>',
+  rect: '<rect x="3.5" y="5" width="13" height="10" rx=".6"/>',
+  ellipse: '<ellipse cx="10" cy="10" rx="7" ry="5.2"/>',
+  dim: '<path d="M3.5 5.5v9M16.5 5.5v9M3.5 10h13"/><path d="M2.4 11.1l2.2-2.2M15.4 11.1l2.2-2.2" stroke-width="1.3"/>',
+  text: '<path d="M4.5 5.5V4h11v1.5M10 4v12M7.8 16h4.4"/>',
+  boundary: '<path d="M3 6.5l6-3 8 4.2-2 9.3-11-2z" stroke-dasharray="2.6 2"/><circle cx="3" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="17" cy="7.7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none"/>',
+  calibrate: '<path d="M3 14L14 3l3 3L6 17z"/><path d="M7 11l1.5 1.5M9.5 8.5l1.5 1.5M12 6l1.5 1.5" stroke-width="1.2"/>',
 };
 export const TOOL_KEYS: Record<string, ToolName> = {
   v: 'select', l: 'line', w: 'wall', o: 'door', n: 'window', m: 'room', b: 'boundary', r: 'rect', e: 'ellipse', p: 'poly', t: 'text', d: 'dim', h: 'pan',
@@ -65,9 +66,9 @@ function buildToolbar() {
     const div = h('div', { class: 'tool-group' });
     for (const t of g) {
       div.append(h('button', {
-        class: 'tool', 'data-tool': t, title: `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-label': TOOL_NAMES[t],
+        class: 'tool', 'data-tool': t, title: `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-label': `${TOOL_NAMES[t]} (${keyOf(t)})`, 'aria-pressed': 'false',
         onclick: () => setTool(t),
-        innerHTML: `<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor">${ICONS[t]}</svg>`,
+        innerHTML: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[t]}</svg>`,
       }));
     }
     bar.append(div);
@@ -76,7 +77,9 @@ function buildToolbar() {
 
 function refreshToolbar() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#toolbar .tool')) {
-    b.classList.toggle('active', b.dataset.tool === app.tool);
+    const on = b.dataset.tool === app.tool;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
   }
 }
 
