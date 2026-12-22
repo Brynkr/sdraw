@@ -2,7 +2,7 @@
 // inside. Wall centrelines form a planar graph (split where walls cross or meet in a T);
 // each bounded face of that graph is a candidate room outline.
 
-import { Pt, dist, distToSeg, sub, dot, pointInPoly } from './geom';
+import { Pt, dist, distToSeg, sub, dot, pointInPoly, boxOf, boxIntersects } from './geom';
 
 type Seg = { a: Pt; b: Pt };
 
@@ -14,8 +14,12 @@ export function enclosedAreas(walls: Seg[]): Pt[][] {
   const segs = walls.filter((s) => dist(s.a, s.b) > TOL);
   // 1. Where each segment is split: its ends, crossings and T-junctions.
   const cuts: number[][] = segs.map(() => [0, 1]);
+  const boxes = segs.map((s) => boxOf([s.a, s.b]));
   for (let i = 0; i < segs.length; i++) {
+    const bi = boxes[i];
+    const reach = { x0: bi.x0 - TOL, y0: bi.y0 - TOL, x1: bi.x1 + TOL, y1: bi.y1 + TOL };
     for (let j = i + 1; j < segs.length; j++) {
+      if (!boxIntersects(reach, boxes[j])) continue; // too far apart to meet
       const x = crossing(segs[i], segs[j]);
       if (x) { cuts[i].push(x[0]); cuts[j].push(x[1]); }
       // A T: an end of one lying on the other (also catches nearly-touching ends).
@@ -28,9 +32,18 @@ export function enclosedAreas(walls: Seg[]): Pt[][] {
   }
   // 2. Vertices (merged within TOL) and edges between consecutive cuts.
   const verts: Pt[] = [];
+  const cells = new Map<string, number[]>(); // vertices by TOL-sized square
   const vid = (p: Pt) => {
-    let i = verts.findIndex((v) => dist(v, p) < TOL);
-    if (i < 0) { i = verts.length; verts.push(p); }
+    const cx = Math.floor(p.x / TOL), cy = Math.floor(p.y / TOL);
+    let i = Infinity;
+    for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) {
+      for (const k of cells.get(`${x},${y}`) ?? []) if (k < i && dist(verts[k], p) < TOL) i = k;
+    }
+    if (i < Infinity) return i;
+    i = verts.length;
+    verts.push(p);
+    const key = `${cx},${cy}`, cell = cells.get(key);
+    if (cell) cell.push(i); else cells.set(key, [i]);
     return i;
   };
   const adj = new Map<number, Set<number>>();

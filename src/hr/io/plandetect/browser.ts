@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { detectPlans, type DetectedView, type DetectionResult, type DetectProgress, type PdfjsLike, type UnderlayImage } from './index';
 import type { Rect } from './types';
+import { canvasToDataUrl } from '../image';
 
 let workerReady = false;
 function ensureWorker() {
@@ -46,7 +47,7 @@ export class PdfRenderer {
     ctx.fillRect(0, 0, w, h);
     const viewport = page.getViewport({ scale: pxPerPt });
     await page.render({ canvasContext: ctx, canvas, viewport, transform: [1, 0, 0, 1, -clip.x0 * pxPerPt, -clip.y0 * pxPerPt] }).promise;
-    return { dataUrl: canvas.toDataURL('image/png'), pixelWidth: w, pixelHeight: h, pxPerPt };
+    return { dataUrl: await canvasToDataUrl(canvas), pixelWidth: w, pixelHeight: h, pxPerPt };
   }
   /** A small preview of a view's clip region. */
   async thumbnail(view: DetectedView, maxPx = 220): Promise<string> {

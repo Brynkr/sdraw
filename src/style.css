@@ -187,7 +187,9 @@ kbd {
 
 /* ------------------------------------------------------------------ canvas */
 #stage { flex: 1; position: relative; overflow: hidden; min-width: 0; background: var(--paper); }
-#canvas { position: absolute; inset: 0; display: block; outline: none; touch-action: none; }
+/* Two layers: the drawing (repainted when it changes), and the selection and previews over it. */
+#paper, #canvas { position: absolute; inset: 0; display: block; }
+#canvas { outline: none; touch-action: none; }
 .text-editor { position: absolute; margin: 0; padding: 0; border: 1px dashed #0a84ff; outline: none; background: rgba(255,255,255,0.85); color-scheme: light; resize: none; overflow: hidden; white-space: pre; min-width: 40px; z-index: 5; }
 
 /* ------------------------------------------------------------------ sidebar */

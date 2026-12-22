@@ -2,18 +2,19 @@
 // (walls, door/window panels, floor slabs, roof), rebuilt whenever the drawing changes.
 
 import {
-  WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, BoxGeometry, BufferGeometry, Float32BufferAttribute,
+  WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, BufferGeometry, Float32BufferAttribute,
   MeshStandardMaterial, DoubleSide, HemisphereLight, DirectionalLight, PlaneGeometry, GridHelper, Fog,
-  PCFSoftShadowMap, Vector3, Vector2, Raycaster, Material as ThreeMaterial, SRGBColorSpace, ACESFilmicToneMapping, CanvasTexture,
+  PCFShadowMap, PCFSoftShadowMap, Vector3, Vector2, Raycaster, Material as ThreeMaterial, SRGBColorSpace, ACESFilmicToneMapping, CanvasTexture,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
-import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import type { Project, Material, SiteSettings } from '../hr/core/model';
 import { MeshBuilder } from '../hr/core/geometry';
 import { addSideBox, boundaryDashes, fenceBoxes, sideEnds, sideFence, sideLength, type FenceFinish } from '../hr/core/site';
 import { levelWallPieces, levelSlabs, openingPanel, computeRoofGeometry, bboxOfProject, projectTopY, polygonCentroid } from '../hr/core/geometry';
 import { buildSlabGeometry } from './slabGeometry';
+import { FULL_SHADOW, MergeSink, PartSink, highlight, hitId, type Sink } from './batch';
+import { budget } from '../perf';
 import { computeLowerRoof, upperLevelOf } from '../hr/core/roofs';
 import {
   boundsFromPlan, presetCamera, orbitLimits, easeInOutCubic, lerp3, DEFAULT_FOV, chooseWalkStart, resolveCollisions, walkVector,
@@ -47,17 +48,34 @@ const SUN_DIR: V3 = [0.55, 0.9, 0.4];
 
 const SEL_COLOR = '#ff9d2e';
 
+/** The house's materials. They outlast rebuilds: a new material has its shader compiled again, which is slow. */
 class Materials {
   private cache = new Map<string, MeshStandardMaterial>();
   private sel = new Map<MeshStandardMaterial, MeshStandardMaterial>();
-  constructor(private defs: Record<string, Material>) {}
+  private used = new Set<MeshStandardMaterial>();
+  private defs: Record<string, Material> = {};
+
+  /** Start a rebuild. Drops what the last one didn't use (not sooner, as its shader may be shared by what replaced it). */
+  begin(defs: Record<string, Material>) {
+    this.defs = defs;
+    for (const [key, m] of this.cache) {
+      if (this.used.has(m)) continue;
+      this.sel.get(m)?.dispose();
+      this.sel.delete(m);
+      m.dispose();
+      this.cache.delete(key);
+    }
+    this.used.clear();
+  }
   private make(key: string, color: string, roughness: number, extra?: Partial<MeshStandardMaterial>) {
+    key = `${key} ${color} ${roughness} ${extra?.opacity ?? 1}`;
     let m = this.cache.get(key);
     if (!m) {
       m = new MeshStandardMaterial({ color, roughness, side: DoubleSide });
       if (extra) Object.assign(m, extra);
       this.cache.set(key, m);
     }
+    this.used.add(m);
     return m;
   }
   get(id: string | undefined, fallback = '#bdbdbd') {
@@ -97,8 +115,6 @@ function disposeGroup(g: Group) {
 export interface ViewerOptions {
   showRoof: boolean;
   plainOpenings: Set<string>;
-  /** Ids (walls, openings, rooms) drawn highlighted. */
-  selected?: Set<string>;
   /** Show storeys 0..upTo only (cutaway); null/undefined = all. */
   upTo?: number | null;
   /** Id of the boundary shape the project's site came from (for picking/highlight). */
@@ -117,21 +133,19 @@ const FINISH: Record<FenceFinish, { color: string; roughness: number; opacity?: 
   hedge: { color: '#46703a', roughness: 1 },
 };
 
-function meshFrom(mb: MeshBuilder, mat: MeshStandardMaterial) {
+function geometryFrom(mb: { positions: number[]; indices: number[] }) {
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(mb.positions, 3));
   g.setIndex(mb.indices);
   g.computeVertexNormals();
-  return new Mesh(g, mat);
+  return g;
 }
 
 /** Fences along each side of the land boundary, plus the dashed boundary line on the ground. */
-function buildSite(group: Group, site: SiteSettings, opts: ViewerOptions, mats: Materials) {
-  const sel = !!opts.siteId && !!opts.selected?.has(opts.siteId);
+function buildSite(out: Sink, site: SiteSettings, opts: ViewerOptions, mats: Materials) {
   const finishMat = (f: FenceFinish) => {
     const d = FINISH[f];
-    const m = mats.custom(`__fence_${f}`, d.color, d.roughness, d.opacity !== undefined ? { transparent: true, opacity: d.opacity, depthWrite: false } : undefined);
-    return sel ? mats.selected(m) : m;
+    return mats.custom(`__fence_${f}`, d.color, d.roughness, d.opacity !== undefined ? { transparent: true, opacity: d.opacity, depthWrite: false } : undefined);
   };
   for (let i = 0; i < site.boundary.length; i++) {
     const [a, b] = sideEnds(site, i);
@@ -145,84 +159,43 @@ function buildSite(group: Group, site: SiteSettings, opts: ViewerOptions, mats: 
     if (site.showLine) {
       const mb = new MeshBuilder();
       for (const d of boundaryDashes(len)) addSideBox(mb, a, b, { ...d, bottom: 0, top: 0.025, thick: 0.14, shift: 0, finish: 'cap' });
-      const line = meshFrom(mb, mats.custom('__siteline', '#e0462e', 1));
-      if (opts.siteId) line.userData.id = opts.siteId;
-      group.add(line);
+      out.add(geometryFrom(mb), mats.custom('__siteline', '#e0462e', 1), opts.siteId, { cast: false, receive: false });
     }
-    for (const [finish, mb] of byFinish) {
-      const m = meshFrom(mb, finishMat(finish));
-      m.castShadow = finish !== 'glass';
-      m.receiveShadow = true;
-      if (opts.siteId) m.userData.id = opts.siteId;
-      group.add(m);
-    }
+    for (const [finish, mb] of byFinish) out.add(geometryFrom(mb), finishMat(finish), opts.siteId, { cast: finish !== 'glass', receive: true });
   }
 }
 
-function roofMesh(g: { positions: number[]; indices: number[]; gableEndStart?: number }, roofMat: MeshStandardMaterial, wallMat: MeshStandardMaterial) {
-  const bg = new BufferGeometry();
-  bg.setAttribute('position', new Float32BufferAttribute(g.positions, 3));
-  bg.setIndex(g.indices);
-  bg.computeVertexNormals();
-  let material: MeshStandardMaterial | MeshStandardMaterial[] = roofMat;
-  if (g.gableEndStart !== undefined) {
-    // Roof planes use the roof material; gable-end triangles the wall material.
-    bg.addGroup(0, g.gableEndStart, 0);
-    bg.addGroup(g.gableEndStart, g.indices.length - g.gableEndStart, 1);
-    material = [roofMat, wallMat];
-  }
-  const m = new Mesh(bg, material);
-  m.castShadow = m.receiveShadow = true;
-  return m;
+/** Roof planes use the roof material; gable-end triangles the wall material. */
+function addRoof(out: Sink, g: { positions: number[]; indices: number[]; gableEndStart?: number }, roofMat: MeshStandardMaterial, wallMat: MeshStandardMaterial) {
+  out.add(geometryFrom(g), roofMat, undefined, FULL_SHADOW, g.gableEndStart === undefined ? undefined : [g.gableEndStart, wallMat]);
 }
 
-/** Add meshes for the house (walls, door/window panels, floors, roofs) to `group`. */
-function buildHouse(group: Group, project: Project, opts: ViewerOptions, mats: Materials) {
+/** Collect the parts of the house: walls, door/window panels, floors, fences, roofs. */
+function buildHouse(out: Sink, project: Project, opts: ViewerOptions, mats: Materials) {
   const L = project.levels;
   const last = opts.upTo ?? L.length - 1;
-  const sel = opts.selected ?? new Set<string>();
-  const tag = (m: Mesh, id: string, base: MeshStandardMaterial) => {
-    m.userData.id = id;
-    if (sel.has(id)) m.material = mats.selected(base);
-    return m;
-  };
   L.forEach((level, i) => {
     if (i > last) return;
     const pieces = levelWallPieces(level);
     for (const w of level.walls) {
       const mat = mats.get(w.materialId);
-      for (const p of pieces[w.id] ?? []) {
-        const m = tag(new Mesh(new BoxGeometry(...p.size), mat), w.id, mat);
-        m.position.set(...p.center);
-        m.rotation.y = p.rotationY;
-        m.castShadow = m.receiveShadow = true;
-        group.add(m);
-      }
+      for (const p of pieces[w.id] ?? []) out.box(p, mat, w.id, FULL_SHADOW);
     }
     const byId = new Map(level.walls.map((w) => [w.id, w]));
     for (const o of level.openings) {
       if (opts.plainOpenings.has(o.id)) continue;
       const w = byId.get(o.wallId);
       const p = w && openingPanel(w, o, level.elevation);
-      if (!p) continue;
-      const mat = o.kind === 'window' ? mats.glass() : mats.door();
-      const m = tag(new Mesh(new BoxGeometry(...p.size), mat), o.id, mat);
-      m.position.set(...p.center);
-      m.rotation.y = p.rotationY;
-      m.castShadow = o.kind === 'door';
-      group.add(m);
+      if (p) out.box(p, o.kind === 'window' ? mats.glass() : mats.door(), o.id, { cast: o.kind === 'door', receive: false });
     }
+    const rooms = new Map(level.rooms.map((r) => [r.id, r]));
     for (const s of levelSlabs(level)) {
       const g = buildSlabGeometry(s);
-      if (!g) continue;
-      const room = s.roomId ? level.rooms.find((r) => r.id === s.roomId) : undefined;
-      const mat = mats.get(s.materialId ?? room?.floorMaterialId ?? 'mat-concrete', '#a8a29a');
-      const m = s.roomId ? tag(new Mesh(g, mat), s.roomId, mat) : new Mesh(g, mat);
-      m.receiveShadow = m.castShadow = true;
-      group.add(m);
+      const floor = s.materialId ?? (s.roomId ? rooms.get(s.roomId)?.floorMaterialId : undefined) ?? 'mat-concrete';
+      if (g) out.add(g, mats.get(floor, '#a8a29a'), s.roomId, FULL_SHADOW);
     }
   });
-  if (project.site && project.site.boundary.length >= 3) buildSite(group, project.site, opts, mats);
+  if (project.site && project.site.boundary.length >= 3) buildSite(out, project.site, opts, mats);
   if (!opts.showRoof) return;
   const wallMatOf = (lv: Project['levels'][number] | undefined) => mats.get(lv?.walls[0]?.materialId ?? 'mat-plaster', '#e8e4dc');
   // Roofs over the parts of lower storeys that have nothing above them.
@@ -230,19 +203,21 @@ function buildHouse(group: Group, project: Project, opts: ViewerOptions, mats: M
     const upper = upperLevelOf(L, i);
     if (!upper || L.indexOf(upper) > last || i > last) return;
     const g = computeLowerRoof(level, upper, project.roof);
-    if (g) group.add(roofMesh(g, mats.get(g.materialId, '#4b4f57'), wallMatOf(level)));
+    if (g) addRoof(out, g, mats.get(g.materialId, '#4b4f57'), wallMatOf(level));
   });
   if (last < L.length - 1) return; // cut away: no main roof
   const g = computeRoofGeometry(project);
-  if (g) group.add(roofMesh(g, mats.get(project.roof.materialId, '#4b4f57'), wallMatOf([...L].reverse().find((l) => l.walls.length))));
+  if (g) addRoof(out, g, mats.get(project.roof.materialId, '#4b4f57'), wallMatOf([...L].reverse().find((l) => l.walls.length)));
 }
 
 /** Binary glTF of the house, without needing a visible 3D view. */
 export async function houseToGLB(project: Project, opts: ViewerOptions): Promise<ArrayBuffer> {
   const group = new Group();
   group.name = 'house';
-  const mats = new Materials(project.materials);
-  buildHouse(group, project, opts, mats);
+  const mats = new Materials();
+  mats.begin(project.materials);
+  buildHouse(new PartSink(group), project, opts, mats);
+  const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   try {
     return (await new GLTFExporter().parseAsync(group, { binary: true })) as ArrayBuffer;
   } finally {
@@ -251,6 +226,15 @@ export async function houseToGLB(project: Project, opts: ViewerOptions): Promise
   }
 }
 
+/** Frames slower than this (ms) while the view is moving are drawn with fewer pixels. */
+const SLOW_MS = 40;
+/** The view counts as still this long after its last frame (ms). */
+const STILL_MS = 200;
+const MIN_SCALE = 0.5;
+
+/** Where the camera is, to carry over to a new viewer. */
+export interface CameraState { position: V3; target: V3; userMoved: boolean }
+
 export class HouseViewer {
   private renderer: WebGLRenderer;
   private scene = new Scene();
@@ -258,11 +242,14 @@ export class HouseViewer {
   private controls: OrbitControls;
   private house = new Group();
   private sun: DirectionalLight;
-  private materials: Materials | null = null;
+  private materials = new Materials();
+  private selected: ReadonlySet<string> = new Set();
   private bounds: SceneBounds = boundsFromPlan(null, 0);
   private frameQueued = false;
   private anim: { from: { p: V3; t: V3 }; to: { p: V3; t: V3 }; start: number } | null = null;
   private resizeObs: ResizeObserver;
+  /** Removes the window's event listeners. */
+  private gone = new AbortController();
   private hasFramed = false;
   /** Until the user moves the camera, keep the house framed as the pane resizes. */
   private userMoved = false;
@@ -276,13 +263,23 @@ export class HouseViewer {
   private walkElevation = 0;
   private keys = new Set<string>();
   private saved: { pos: Vector3; tgt: Vector3 } | null = null;
+  /** When the last frame was drawn, and how the current run of moving frames is going. */
   private lastFrame = 0;
+  private cameraMoved = false;
+  private run = { frames: 0, avg: 0 };
+  /** Share of full resolution used while moving (found by trying), and in use now. */
+  private movingScale = 1;
+  private scale = 1;
+  private stillTimer = 0;
 
-  constructor(private container: HTMLElement) {
-    this.renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(window.devicePixelRatio || 1);
+  constructor(private container: HTMLElement, camera?: CameraState | null) {
+    const use = budget();
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: use.powerPreference });
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.shadowMap.type = use.softShadows ? PCFSoftShadowMap : PCFShadowMap;
+    // The sun doesn't move: shadows are redrawn when the house changes, not every frame.
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     container.appendChild(this.renderer.domElement);
@@ -292,7 +289,7 @@ export class HouseViewer {
     this.scene.add(new HemisphereLight('#dbeeff', '#7a8a6a', 0.9));
     this.sun = new DirectionalLight('#ffffff', 2.2);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(use.shadowSize, use.shadowSize);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
@@ -314,7 +311,12 @@ export class HouseViewer {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.maxPolarAngle = Math.PI * 0.495;
-    this.controls.addEventListener('change', () => this.requestRender());
+    if (camera?.userMoved) { // otherwise the house is framed afresh
+      this.camera.position.set(...camera.position);
+      this.controls.target.set(...camera.target);
+      this.userMoved = this.hasFramed = true;
+    }
+    this.controls.addEventListener('change', () => this.moved());
     // Stop any preset animation as soon as the user grabs the view.
     const el = this.renderer.domElement;
     const grabbed = () => { this.anim = null; this.userMoved = true; };
@@ -331,24 +333,28 @@ export class HouseViewer {
 
     this.walkControls = new PointerLockControls(this.camera, el);
     this.walkControls.addEventListener('unlock', () => this.exitWalk());
+    this.walkControls.addEventListener('change', () => this.moved());
+    const { signal } = this.gone;
     window.addEventListener('keydown', (e) => {
       if (!this.walking) return;
       e.stopPropagation(); // plan shortcuts (W = wall tool...) are off while walking
       if (e.code === 'Escape') this.exitWalk(); // also covers pointer lock being refused
-      else this.keys.add(e.code);
-    }, true);
-    window.addEventListener('keyup', (e) => { this.keys.delete(e.code); }, true);
-    window.addEventListener('blur', () => this.keys.clear());
+      else { this.keys.add(e.code); this.requestRender(); }
+    }, { capture: true, signal });
+    window.addEventListener('keyup', (e) => { this.keys.delete(e.code); }, { capture: true, signal });
+    window.addEventListener('blur', () => this.keys.clear(), { signal });
 
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
     this.resize();
   }
 
+  private pixelRatio() { return Math.min(window.devicePixelRatio || 1, budget().maxPixelRatio) * this.scale; }
+
   private resize() {
     const w = this.container.clientWidth, h = this.container.clientHeight;
     if (!w || !h) return;
-    this.renderer.setPixelRatio(window.devicePixelRatio || 1);
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -359,9 +365,12 @@ export class HouseViewer {
   /** Rebuild the house from a project. */
   update(project: Project, opts: ViewerOptions) {
     disposeGroup(this.house);
-    this.materials?.dispose();
-    this.materials = new Materials(project.materials);
-    buildHouse(this.house, project, opts, this.materials);
+    this.materials.begin(project.materials);
+    const sink = new MergeSink();
+    buildHouse(sink, project, opts, this.materials);
+    sink.finish(this.house);
+    this.setSelected(this.selected);
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.bounds = boundsFromPlan(bboxOfProject(project), projectTopY(project));
     const { center, radius, footprint } = this.bounds;
@@ -382,17 +391,21 @@ export class HouseViewer {
     this.requestRender();
   }
 
+  /** Highlight these walls, openings and rooms (or the fences, by the boundary's id). */
+  setSelected(ids: ReadonlySet<string>) {
+    this.selected = new Set(ids);
+    highlight(this.house, this.selected, (m) => this.materials.selected(m));
+    this.requestRender();
+  }
+
   /** Id of the wall/opening/room under a screen point, or null. */
   private pick(clientX: number, clientY: number): string | null {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    for (const hit of this.raycaster.intersectObjects(this.house.children, false)) {
-      const id = hit.object.userData.id as string | undefined;
-      if (id) return id;
-      return null; // something unpickable (a roof) is in front
-    }
-    return null;
+    // Nothing if something unpickable (a roof) is in front.
+    const hit = this.raycaster.intersectObjects(this.house.children, false)[0];
+    return (hit && hitId(hit)) ?? null;
   }
 
   // ---------------- walk mode (ported from HouseRotator's Walk.tsx) ----------------
@@ -424,7 +437,6 @@ export class HouseViewer {
     this.camera.rotation.set(0, 0, 0);
     this.camera.lookAt(st.x - Math.sin(st.yaw), level.elevation + EYE, st.z - Math.cos(st.yaw));
     this.walking = true;
-    this.lastFrame = performance.now();
     this.walkControls.lock();
     this.requestRender();
   }
@@ -446,7 +458,8 @@ export class HouseViewer {
 
   get isWalking() { return this.walking; }
 
-  private walkStep(dt: number) {
+  /** Move by one frame. Returns true while there is more to do. */
+  private walkStep(dt: number): boolean {
     const k = this.keys;
     const fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     const str = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
@@ -462,6 +475,7 @@ export class HouseViewer {
     }
     const targetY = this.walkElevation + EYE;
     this.camera.position.y += (targetY - this.camera.position.y) * Math.min(1, dt * 8);
+    return !!(fwd || str) || Math.abs(targetY - this.camera.position.y) > 0.001;
   }
 
   /** Move the camera to a standard view, animated unless told otherwise. */
@@ -487,33 +501,70 @@ export class HouseViewer {
   fit() { this.setPreset('iso'); }
 
   requestRender() {
-    if (this.frameQueued) return;
+    if (this.frameQueued || this.gone.signal.aborted) return;
     this.frameQueued = true;
-    requestAnimationFrame(() => this.frame());
+    requestAnimationFrame(() => { if (!this.gone.signal.aborted) this.frame(); });
+  }
+
+  /** The camera moved: draw, and watch how long frames take. */
+  private moved() {
+    this.cameraMoved = true;
+    this.requestRender();
   }
 
   private frame() {
     this.frameQueued = false;
+    const now = performance.now();
+    const gap = now - this.lastFrame;
+    this.lastFrame = now;
     let more = false;
     if (this.walking) {
-      const now = performance.now();
-      this.walkStep(Math.min((now - this.lastFrame) / 1000, 0.05));
-      this.lastFrame = now;
-      this.renderer.render(this.scene, this.camera);
-      this.requestRender(); // keep moving while walking
-      return;
+      // After standing still, start with an ordinary frame's step.
+      more = this.walkStep(gap > STILL_MS ? 1 / 60 : Math.min(gap / 1000, 0.05));
+      if (more) this.cameraMoved = true;
+    } else {
+      if (this.anim) {
+        const k = Math.min(1, (now - this.anim.start) / 600);
+        const e = easeInOutCubic(k);
+        this.camera.position.set(...lerp3(this.anim.from.p, this.anim.to.p, e));
+        this.controls.target.set(...lerp3(this.anim.from.t, this.anim.to.t, e));
+        if (k >= 1) this.anim = null; else more = true;
+      }
+      // Damping keeps easing for a few frames after the user lets go.
+      if (this.controls.update()) more = true;
     }
-    if (this.anim) {
-      const k = Math.min(1, (performance.now() - this.anim.start) / 600);
-      const e = easeInOutCubic(k);
-      this.camera.position.set(...lerp3(this.anim.from.p, this.anim.to.p, e));
-      this.controls.target.set(...lerp3(this.anim.from.t, this.anim.to.t, e));
-      if (k >= 1) this.anim = null; else more = true;
-    }
-    // Damping keeps easing for a few frames after the user lets go.
-    if (this.controls.update()) more = true;
+    if (this.cameraMoved) this.pace(gap);
+    this.cameraMoved = false;
     this.renderer.render(this.scene, this.camera);
     if (more) this.requestRender();
+  }
+
+  /** Keep moving views smooth on slow graphics: fewer pixels while moving, all of them once still. */
+  private pace(gap: number) {
+    if (!budget().adaptive) return;
+    const run = this.run;
+    if (gap > STILL_MS) {
+      // Starting to move. If last time went easily, try more pixels again (time goes with their number).
+      if (this.movingScale < 1 && run.frames > 5 && run.avg < SLOW_MS * 0.4) this.movingScale = Math.min(1, this.movingScale / 0.75);
+      run.frames = run.avg = 0;
+      this.setScale(this.movingScale);
+    } else {
+      run.frames++;
+      run.avg += (gap - run.avg) / Math.min(run.frames, 8);
+      if (run.frames >= 5 && run.avg > SLOW_MS && this.movingScale > MIN_SCALE) {
+        this.movingScale = Math.max(MIN_SCALE, this.movingScale * 0.75);
+        run.frames = run.avg = 0;
+        this.setScale(this.movingScale);
+      }
+    }
+    clearTimeout(this.stillTimer);
+    this.stillTimer = window.setTimeout(() => { if (this.scale !== 1) { this.setScale(1); this.requestRender(); } }, STILL_MS);
+  }
+
+  private setScale(s: number) {
+    if (this.scale === s) return;
+    this.scale = s;
+    this.renderer.setPixelRatio(this.pixelRatio());
   }
 
   async screenshot(): Promise<Blob> {
@@ -524,12 +575,29 @@ export class HouseViewer {
   /** Camera position in world space (for tests/debugging). */
   get cameraPosition(): Vector3 { return this.camera.position.clone(); }
 
+  /** Where the camera is, or null if nothing has been shown yet. */
+  get cameraState(): CameraState | null {
+    if (!this.hasFramed) return null;
+    const p = this.camera.position, t = this.controls.target;
+    return { position: [p.x, p.y, p.z], target: [t.x, t.y, t.z], userMoved: this.userMoved };
+  }
+
+  /** Remove the view and give back its graphics memory. */
   dispose() {
+    this.gone.abort();
+    clearTimeout(this.stillTimer);
     this.resizeObs.disconnect();
     this.controls.dispose();
+    this.walkControls.dispose();
     disposeGroup(this.house);
-    this.materials?.dispose();
+    this.materials.dispose();
+    this.scene.traverse((o) => {
+      if (o instanceof Mesh || o instanceof GridHelper) { o.geometry.dispose(); (o.material as ThreeMaterial).dispose(); }
+    });
+    (this.scene.background as CanvasTexture).dispose();
+    this.sun.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 }

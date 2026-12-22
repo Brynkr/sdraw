@@ -1,7 +1,7 @@
 // Toolbar, properties panel, layers panel and status bar.
 
 import { setUnitDefaults, select, editSelection, addRoom } from './app';
-import { app, onChange, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
+import { app, onChange, onViewChange, docLoads, docRev, mutate, addShape, addLevel, deleteLevel, setActiveLevel, moveSelectionToLevel, selectedShapes, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, activeLayer, isDirty, ToolName, changed, arrange, deleteSelection } from './app';
 import { RoofType, openingHeights, activeLevelOf, wallMaterial, roomFloor, polyArea, LowerRoofSettings, BoundaryShape } from './model';
 import { Shape, ShapeType, Style, Dash, TYPE_LABEL, OPENING_LABEL, OpeningKind, OpeningShape, dimGeometry, openingGeom, clampT, shapeLabel } from './model';
 import { Units, UNIT_LABEL, formatLen, formatField, parseLen, defaultGrid, isImperial } from './units';
@@ -547,7 +547,9 @@ function toolFields(): Node[] {
 let propsSig = '';
 function refreshProps() {
   const shapes = selectedShapes();
-  const sig = JSON.stringify([app.tool, shapes, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles, app.view3d,
+  // With many shapes selected, their ids and the drawing's revision stand in for all their details.
+  const sel = shapes.length > 20 ? [docRev(), shapes.map((s) => s.id)] : shapes;
+  const sig = JSON.stringify([docLoads(), app.tool, sel, app.doc.units, app.doc.scale, app.doc.grid, app.doc.layers, app.wallThickness, app.doorWidth, app.windowWidth, app.textSize, app.styles, app.view3d,
     app.doc.levels, app.doc.activeLevel, app.doc.roof, app.doc.materials,
     app.doc.underlays.map((x) => [x.id, x.level, x.name, x.visible, x.opacity, x.x, x.y, x.rotation, x.mmPerPixel])]);
   if (sig === propsSig) return;
@@ -610,7 +612,7 @@ function refreshLevels() {
   const d = app.doc;
   const counts = new Map<string, number>();
   for (const s of d.shapes) counts.set(s.level, (counts.get(s.level) ?? 0) + 1);
-  const sig = JSON.stringify([d.levels, d.activeLevel, [...counts], d.units]);
+  const sig = JSON.stringify([docLoads(), d.levels, d.activeLevel, [...counts], d.units]);
   if (sig === levelsSig) return;
   levelsSig = sig;
   const list = $('level-list');
@@ -674,7 +676,7 @@ function refreshLayers() {
   const counts = new Map<string, number>();
   for (const s of app.doc.shapes) counts.set(s.layer, (counts.get(s.layer) ?? 0) + 1);
   const selLayers = new Set(selectedShapes().map((s) => s.layer));
-  const sig = JSON.stringify([app.doc.layers, app.doc.activeLayer, [...counts], [...selLayers]]);
+  const sig = JSON.stringify([docLoads(), app.doc.layers, app.doc.activeLayer, [...counts], [...selLayers]]);
   if (sig === layersSig) return;
   layersSig = sig;
   const list = $('layer-list');
@@ -792,6 +794,13 @@ export function routeToMeasure(e: KeyboardEvent): boolean {
   return true;
 }
 
+function refreshZoom() {
+  const actual = (96 / 25.4) / app.doc.scale;
+  const text = `${Math.round((app.view.z / actual) * 100)}%`;
+  $('zoom').textContent = text;
+  $('zoom-fit').title = `Zoom to fit (${text} of printed size at 1:${app.doc.scale})`;
+}
+
 function refreshStatus() {
   const t = currentTool();
   const label = t.measure();
@@ -808,9 +817,7 @@ function refreshStatus() {
     $(id).classList.toggle('on', on);
     $(id).setAttribute('aria-pressed', String(on));
   }
-  const actual = (96 / 25.4) / app.doc.scale;
-  $('zoom').textContent = `${Math.round((app.view.z / actual) * 100)}%`;
-  $('zoom-fit').title = `Zoom to fit (${$('zoom').textContent} of printed size at 1:${app.doc.scale})`;
+  refreshZoom();
   $('scale').textContent = `1:${app.doc.scale}`;
   $('active-layer').textContent = `${activeLevelOf(app.doc).name} · ${activeLayer().name}`;
 }
@@ -915,6 +922,7 @@ export function initUI() {
   buildLevelsPanel();
   buildStatus();
   buildWelcome();
+  onViewChange(refreshZoom);
   let queued = false;
   onChange(() => {
     // Batch to one refresh per frame; lets focus settle when tabbing between fields.

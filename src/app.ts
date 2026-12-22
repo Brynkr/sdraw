@@ -3,8 +3,10 @@
 import { Pt, Box, emptyBox, unionBox, boxValid } from './geom';
 import {
   Doc, Shape, ShapeType, Style, newDoc, newId, defaultStyles, syncDims, moveShape, bounds, isVisible,
-  isEditable, cloneShape, Layer, newLevel,
+  isEditable, cloneShape, findShape, Layer, newLevel,
 } from './model';
+import { Snapshot, takeSnapshot, restoreSnapshot, withSettings, sameContent, forgetImages } from './snapshot';
+import { budget } from './perf';
 import { Units, isImperial } from './units';
 import { captureJoins, followJoins } from './joins';
 import { toast } from './dialog';
@@ -32,7 +34,6 @@ export const app = {
   fileName: 'Untitled',
   /** Format of the open file: Save writes it back the same way. */
   fileFormat: 'sdraw' as 'sdraw' | 'house',
-  savedSnapshot: '',
   hint: '',
 };
 
@@ -40,13 +41,17 @@ export const app = {
 
 type Listener = () => void;
 const changeListeners: Listener[] = [];
+const viewListeners: Listener[] = [];
 const redrawListeners: Listener[] = [];
 export const onChange = (f: Listener) => changeListeners.push(f);
+/** Zoomed (the drawing and the selection are as they were). */
+export const onViewChange = (f: Listener) => viewListeners.push(f);
 export const onRedraw = (f: Listener) => redrawListeners.push(f);
 
 let redrawQueued = false;
 /** Schedule a canvas repaint. */
 export function redraw() {
+  if (pending) rev++; // part-way through a change (dragging): the drawing may have moved
   if (redrawQueued) return;
   redrawQueued = true;
   requestAnimationFrame(() => {
@@ -59,6 +64,11 @@ export function changed() {
   changeListeners.forEach((f) => f());
   redraw();
 }
+/** Only the zoom or position of the view changed. */
+export function viewChanged() {
+  viewListeners.forEach((f) => f());
+  redraw();
+}
 
 export function setHint(h: string) {
   if (app.hint === h) return;
@@ -68,51 +78,59 @@ export function setHint(h: string) {
 
 // ---------- history ----------
 
-const undoStack: string[] = [];
-const redoStack: string[] = [];
-const MAX_UNDO = 300;
-let pending: string | null = null;
+const undoStack: Snapshot[] = [];
+const redoStack: Snapshot[] = [];
+let pending: Snapshot | null = null;
 
+let rev = 0;
 /**
- * Underlay images (often megabytes each) never change once added, so snapshots of the drawing
- * refer to them by a key instead of copying them: undo stays fast and doesn't eat memory.
+ * Goes up whenever the drawing's content may have changed, so anything worked out from it can be
+ * kept until then. This relies on the drawing only being changed between begin() and commit()
+ * (which is also what makes undo work). Switching the active layer or storey doesn't count.
  */
-const images = new Map<string, string>();
-const IMAGE_REF = '@sdraw-image:';
-function snapshot(d: unknown): string {
-  return JSON.stringify(d, function (this: { id?: string }, k, v) {
-    if (k !== 'dataUrl' || typeof v !== 'string' || v.length < 1024) return v;
-    const ref = `${IMAGE_REF}${this.id}:${v.length}`;
-    if (!images.has(ref)) images.set(ref, v);
-    return ref;
-  });
-}
-function restore(json: string): Doc {
-  return JSON.parse(json, (k, v) => (k === 'dataUrl' && typeof v === 'string' && v.startsWith(IMAGE_REF) ? images.get(v) ?? '' : v));
+export const docRev = () => rev;
+
+let snap: Snapshot | null = null;
+let snapRev = -1;
+/** A snapshot of the drawing as it is now; taken again only if it changed. */
+function snapshotNow(): Snapshot {
+  snap = snap && snapRev === rev ? withSettings(snap, app.doc, ['activeLayer', 'activeLevel']) : takeSnapshot(app.doc, snap);
+  snapRev = rev;
+  return snap;
 }
 
 /** Snapshot before a change. Pair with commit() (or cancel()). */
 export function begin() {
-  if (pending === null) pending = snapshot(app.doc);
+  pending ??= snapshotNow();
 }
 export function commit() {
   syncDims(app.doc);
+  rev++;
   if (pending === null) return changed();
   const before = pending;
   pending = null;
-  if (snapshot(app.doc) !== before) {
+  if (snapshotNow() !== before && !sameContent(snapshotNow(), before, new Set())) {
     undoStack.push(before);
-    if (undoStack.length > MAX_UNDO) undoStack.shift();
+    if (undoStack.length > budget().undoSteps) undoStack.shift();
     redoStack.length = 0;
   }
   changed();
 }
 export function cancel() {
   if (pending !== null) {
-    app.doc = restore(pending);
+    const before = pending;
     pending = null;
+    rev++;
+    goTo(before);
     changed();
   }
+}
+/** Put the drawing back to an earlier (or undone) state. */
+function goTo(s: Snapshot) {
+  restoreSnapshot(app.doc, s, snapshotNow());
+  rev++;
+  snap = s;
+  snapRev = rev;
 }
 export function mutate(fn: () => void) {
   begin();
@@ -125,47 +143,58 @@ export const canRedo = () => redoStack.length > 0;
 export function undo() {
   const prev = undoStack.pop();
   if (!prev) return;
-  redoStack.push(snapshot(app.doc));
-  app.doc = restore(prev);
+  redoStack.push(snapshotNow());
+  goTo(prev);
   pruneSelection();
   changed();
 }
 export function redo() {
   const next = redoStack.pop();
   if (!next) return;
-  undoStack.push(snapshot(app.doc));
-  app.doc = restore(next);
+  undoStack.push(snapshotNow());
+  goTo(next);
   pruneSelection();
   changed();
 }
 
 function pruneSelection() {
-  const ids = new Set(app.doc.shapes.map((s) => s.id));
-  for (const id of [...app.sel]) if (!ids.has(id)) app.sel.delete(id);
+  for (const id of [...app.sel]) if (!findShape(app.doc, id)) app.sel.delete(id);
 }
 
-/** The document's content for "unsaved changes" checks; which storey/layer is active doesn't count. */
-const contentKey = (d: Doc) => snapshot({ ...d, activeLayer: undefined, activeLevel: undefined });
+/** The drawing as it is on disk; null = never saved. Which storey/layer is active doesn't count as a change. */
+let saved: Snapshot | null = null;
+const NOT_CONTENT: ReadonlySet<string> = new Set(['activeLayer', 'activeLevel']);
 /** An untitled drawing with nothing in it has nothing to lose, whatever its settings. */
 const isBlank = () => app.filePath === null && !app.doc.shapes.length && !app.doc.underlays.length;
-export const isDirty = () => !isBlank() && contentKey(app.doc) !== app.savedSnapshot;
+export const isDirty = () => !isBlank() && !(saved && sameContent(snapshotNow(), saved, NOT_CONTENT));
 
 /** The drawing now matches what's on disk (also: a fresh start). Drops the autosaved copy unless told not to. */
 export function markSaved(path: string | null, name: string, clearAutosave = true) {
   if (clearAutosave) try { localStorage.removeItem('sdraw.autosave'); } catch { /* storage unavailable */ }
   app.filePath = path;
   app.fileName = name;
-  app.savedSnapshot = contentKey(app.doc);
+  saved = snapshotNow();
   changed();
 }
+/** The drawing isn't on disk as it is (restored after a crash, or just imported). */
+export function markUnsaved() {
+  saved = null;
+  changed();
+}
+
+let loads = 0;
+/** Goes up when another drawing is opened (whose shapes and layers may have the same ids as before). */
+export const docLoads = () => loads;
 
 export function loadDoc(doc: Doc, path: string | null, name: string) {
   app.doc = doc;
   app.sel.clear();
   undoStack.length = 0;
   redoStack.length = 0;
-  images.clear();
-  pending = null;
+  forgetImages();
+  pending = snap = null;
+  rev++;
+  loads++;
   setUnitDefaults(doc.units);
   markSaved(path, name);
 }
@@ -185,8 +214,8 @@ export function newDocument(units: Units = app.doc.units) {
 
 // ---------- shapes & selection ----------
 
-export const shapeById = (id: string) => app.doc.shapes.find((s) => s.id === id);
-export const selectedShapes = () => app.doc.shapes.filter((s) => app.sel.has(s.id));
+export const shapeById = (id: string) => findShape(app.doc, id);
+export const selectedShapes = () => (app.sel.size ? app.doc.shapes.filter((s) => app.sel.has(s.id)) : []);
 
 type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type ShapeInit = DistOmit<Shape, 'id' | 'layer' | 'level' | 'style'> & { style?: Style };

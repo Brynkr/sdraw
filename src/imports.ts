@@ -2,7 +2,7 @@
 // and automatic floor-plan detection from CAD-exported PDFs (HouseRotator's detector).
 // pdf.js and the detector are loaded only when a PDF is imported.
 
-import { app, mutate, changed, loadDoc, isDirty, select } from './app';
+import { app, mutate, loadDoc, markUnsaved, isDirty, select } from './app';
 import { newId, activeLevelOf, type Underlay, type WallShape } from './model';
 import { openModal, toast } from './dialog';
 import { openBinary, askUnsaved, showError } from './platform';
@@ -302,10 +302,9 @@ async function pdfDetectDialog(name: string, data: ArrayBuffer) {
       const project = mod.buildProjectFromDetection(result, { viewIds: views.map((v) => v.id) }, { projectName: name.replace(/\.pdf$/i, ''), wallHeight, underlays });
       loadDoc(fromHouseProject(project, app.doc.units), null, `${name.replace(/\.pdf$/i, '')}.sdraw`);
       app.fileFormat = 'sdraw';
-      app.savedSnapshot = ''; // a new, unsaved drawing
+      markUnsaved(); // a new drawing
       m.close();
       zoomToFit();
-      changed();
       const n = (f: (l: (typeof project.levels)[number]) => number) => project.levels.reduce((s, l) => s + f(l), 0);
       toast(`Created ${project.levels.length} storey${project.levels.length === 1 ? '' : 's'}: ${n((l) => l.walls.length)} walls, `
         + `${n((l) => l.openings.length)} doors/windows, ${n((l) => l.rooms.length)} rooms. Check them against the underlay.`, 9000);

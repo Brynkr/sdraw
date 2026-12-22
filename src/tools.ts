@@ -7,7 +7,7 @@ import {
   isEditable, cloneShape, dimGeometry, FONT_FAMILY, KeyPt, moveWallEnd, OpeningShape, OpeningKind,
   WallShape, RoomShape, openingGeom, clampT, OPENING_LABEL, isVisible, polyArea,
 } from './model';
-import { app, ToolName, ShapeInit, addShape, addRoom, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById } from './app';
+import { app, ToolName, ShapeInit, addShape, addRoom, mutate, begin, commit, cancel as cancelHistory, select, changed, redraw, setHint, shapeById, docRev } from './app';
 import { snap, SnapResult, effectiveGrid } from './snap';
 import { formatLen, parseLen } from './units';
 import { boxContains, boxIntersects, pointInPoly } from './geom';
@@ -302,9 +302,10 @@ class PolyTool implements Tool {
   /** Room tool, before the first corner: the walls' enclosed space at p, unless p snaps to a point. */
   areaAt(p: Pt, r: SnapResult): Pt[] | null {
     if (this.name !== 'room' || this.pts.length || r.ref || r.kind === 'intersection') return null;
-    const walls = app.doc.shapes.filter((x): x is WallShape => x.type === 'wall' && isVisible(app.doc, x));
-    const key = JSON.stringify(walls.map((w) => [w.a, w.b]));
-    if (this.faces?.key !== key) this.faces = { key, faces: enclosedAreas(walls) };
+    const key = `${docRev()} ${app.doc.activeLevel}`;
+    if (this.faces?.key !== key) {
+      this.faces = { key, faces: enclosedAreas(app.doc.shapes.filter((x): x is WallShape => x.type === 'wall' && isVisible(app.doc, x))) };
+    }
     return areaAt(this.faces.faces, p);
   }
 
@@ -719,7 +720,12 @@ class OpeningTool implements Tool {
     }
     this.place();
   }
-  move(e: PEvent) { this.locate(e); changed(); }
+  move(e: PEvent) {
+    const had = !!this.hover;
+    this.locate(e);
+    // The measurement box is only on while a wall is under the cursor.
+    if (had !== !!this.hover) changed(); else redraw();
+  }
   up() {}
   key(e: KeyboardEvent) {
     if (e.key === 'Tab' && this.kind === 'door') {
@@ -787,19 +793,22 @@ class SelectTool implements Tool {
 
   /** Topmost editable shape under p. */
   hitShape(p: Pt): Shape | null {
+    const { layers, shapes, activeLevel } = app.doc;
     const tol = 5 / app.view.z;
     let roomHit: Shape | null = null;
-    for (let li = app.doc.layers.length - 1; li >= 0; li--) {
-      const layer = app.doc.layers[li];
+    for (let li = layers.length - 1; li >= 0; li--) {
+      const layer = layers[li];
       if (!layer.visible || layer.locked) continue;
-      const shapes = app.doc.shapes.filter((s) => s.layer === layer.id && s.level === app.doc.activeLevel);
       // Selected shapes first so you can grab them even when overlapped.
-      const ordered = [...shapes.filter((s) => app.sel.has(s.id)).reverse(), ...shapes.filter((s) => !app.sel.has(s.id)).reverse()];
-      for (const s of ordered) {
-        if (!hitTest(s, p, tol, app.doc)) continue;
-        // Clicking inside a room picks what's in it first; the room itself is the fallback.
-        if (s.type === 'room' && !nearestSeg(s, p, tol + 1e-9)) { roomHit ??= s; continue; }
-        return s;
+      for (const selected of app.sel.size ? [true, false] : [false]) {
+        for (let i = shapes.length - 1; i >= 0; i--) {
+          const s = shapes[i];
+          if (s.layer !== layer.id || s.level !== activeLevel || app.sel.has(s.id) !== selected) continue;
+          if (!hitTest(s, p, tol, app.doc)) continue;
+          // Clicking inside a room picks what's in it first; the room itself is the fallback.
+          if (s.type === 'room' && !nearestSeg(s, p, tol + 1e-9)) { roomHit ??= s; continue; }
+          return s;
+        }
       }
     }
     return roomHit;

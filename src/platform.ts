@@ -17,6 +17,8 @@ interface DesktopApi {
   askUnsaved(name: string): Promise<'save' | 'discard' | 'cancel'>;
   showError(message: string): Promise<void>;
   setState(state: { title: string; dirty: boolean; path: string | null }): void;
+  /** Tick the right item in View > Performance. */
+  setPerformance(mode: string): void;
   onMenu(cb: (cmd: string) => void): void;
   onOpenPath(cb: (path: string) => void): void;
   nativeEdit(cmd: string): void;

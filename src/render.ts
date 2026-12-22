@@ -1,11 +1,11 @@
 // Draws a document onto a 2D canvas. Used for the screen and for PNG export.
 // The context is given a model→pixel transform; everything is drawn in model mm.
 
-import { Pt, add, mul, mid, sub, norm, len } from './geom';
+import { Pt, Box, add, mul, mid, sub, norm, len } from './geom';
 import {
   Doc, Shape, WallShape, DimShape, TextShape, OpeningShape, RoomShape, BoundaryShape, Style, dimGeometry, textHeight, textLines, isVisible,
   polyArea, polyCentroid, PT_MM,
-  openingGeom, openingsByWall, wallPieces,
+  openingGeom, openingsByWall, wallPieces, bounds,
   FONT_FAMILY, DIM_TEXT_MM, DIM_TICK_MM, DIM_EXT_GAP_MM, DIM_EXT_OVER_MM,
 } from './model';
 import { formatLen, formatArea } from './units';
@@ -24,6 +24,20 @@ export interface RenderOpts {
   previewGap?: boolean;
   /** Storey to draw (default: the active one). */
   level?: string;
+  /** Leave out shapes outside `box` (model mm). boxes[i] is drawnBox() of doc.shapes[i]. */
+  within?: { box: Box; boxes: Box[] };
+  /** Leave out text smaller than this many pixels (on screen it's only a smudge). */
+  minText?: number;
+}
+
+/** A box around everything drawn for a shape, line weights and labels included (generous). */
+export function drawnBox(s: Shape, doc: Doc): Box {
+  const b = bounds(s, doc);
+  let pad = s.style.strokeWidth * doc.scale * 5; // a sharp corner reaches 5 line widths out
+  if (s.type === 'room') pad += Math.max(s.name.length, 12) * 9 * PT_MM * doc.scale * 0.5;
+  else if (s.type === 'boundary') pad += 30 * 7 * PT_MM * doc.scale * 0.5;
+  else if (s.type === 'dim') pad += 12 * DIM_TEXT_MM * doc.scale * 0.5;
+  return { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad };
 }
 
 export function dashArray(style: Style, doc: Doc, lw: number): number[] {
@@ -38,11 +52,17 @@ export function renderDoc(ctx: CanvasRenderingContext2D, doc: Doc, o: RenderOpts
   ctx.setTransform(o.z, 0, 0, o.z, o.tx, o.ty);
   ctx.lineJoin = 'miter';
   const level = o.level ?? doc.activeLevel;
-  for (const layer of doc.layers) {
-    if (!layer.visible) continue;
-    const shapes = doc.shapes.filter((s) => s.layer === layer.id && s.level === level && !o.skip?.has(s.id));
-    drawShapes(ctx, doc, shapes, o);
-  }
+  const byLayer = new Map<string, Shape[]>(doc.layers.filter((l) => l.visible).map((l) => [l.id, []]));
+  const v = o.within?.box, boxes = o.within?.boxes;
+  doc.shapes.forEach((s, i) => {
+    if (s.level !== level || o.skip?.has(s.id)) return;
+    if (v && boxes) {
+      const b = boxes[i];
+      if (b.x0 > v.x1 || b.x1 < v.x0 || b.y0 > v.y1 || b.y1 < v.y0) return;
+    }
+    byLayer.get(s.layer)?.push(s);
+  });
+  for (const shapes of byLayer.values()) if (shapes.length) drawShapes(ctx, doc, shapes, o);
   ctx.restore();
 }
 
@@ -56,6 +76,8 @@ export function drawShapes(ctx: CanvasRenderingContext2D, doc: Doc, shapes: Shap
 }
 
 const lineW = (style: Style, doc: Doc, o: RenderOpts) => Math.max(style.strokeWidth * doc.scale, o.minPx / o.z);
+
+const textShows = (h: number, o: RenderOpts) => !o.minText || h * o.z >= o.minText;
 
 export interface WallStroke { a: Pt; b: Pt; width: number; color: string }
 
@@ -90,9 +112,10 @@ function drawWalls(ctx: CanvasRenderingContext2D, doc: Doc, walls: WallShape[], 
   const { outline, fill } = wallStrokes(doc, walls, (w) => lineW(w.style, doc, o));
   ctx.save();
   ctx.lineCap = 'butt';
-  for (const s of [...outline, ...fill]) {
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.width;
+  let color = '', width = -1;
+  for (const list of [outline, fill]) for (const s of list) {
+    if (s.color !== color) ctx.strokeStyle = color = s.color;
+    if (s.width !== width) ctx.lineWidth = width = s.width;
     strokeSeg(ctx, s);
   }
   ctx.restore();
@@ -208,7 +231,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, doc: Doc, s: Shape, o: 
       fillStroke(ctx, s.closed ? s.style : { ...s.style, fill: null }, doc, o);
       break;
     case 'text':
-      drawText(ctx, doc, s);
+      if (textShows(textHeight(s, doc), o)) drawText(ctx, doc, s);
       break;
     case 'dim':
       drawDim(ctx, doc, s, o);
@@ -223,6 +246,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, doc: Doc, s: Shape, o: 
       for (const p of s.pts.slice(1)) ctx.lineTo(p.x, p.y);
       ctx.closePath();
       fillStroke(ctx, { ...s.style, fill: null }, doc, o);
+      if (!textShows(7 * PT_MM * doc.scale, o)) break;
       ctx.setLineDash([]);
       ctx.fillStyle = s.style.stroke;
       ctx.textAlign = 'center';
@@ -244,6 +268,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, doc: Doc, s: Shape, o: 
       for (const p of s.pts.slice(1)) ctx.lineTo(p.x, p.y);
       ctx.closePath();
       fillStroke(ctx, s.style, doc, o);
+      if (!textShows(9 * PT_MM * doc.scale, o)) break;
       const l = roomLabel(doc, s);
       ctx.fillStyle = '#5b616b';
       ctx.textAlign = 'center';
@@ -335,6 +360,7 @@ function drawDim(ctx: CanvasRenderingContext2D, doc: Doc, s: DimShape, o: Render
     ctx.lineTo(x1, y1);
   }
   ctx.stroke();
+  if (!textShows(p.textH, o)) return;
   ctx.translate(p.textPos.x, p.textPos.y);
   ctx.rotate(p.textAngle);
   ctx.font = `${p.textH}px ${FONT_FAMILY}`;

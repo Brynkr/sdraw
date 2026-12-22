@@ -190,6 +190,37 @@ export function newDoc(units: Units = 'mm'): Doc {
 
 export const cloneShape = <T extends Shape>(s: T): T => JSON.parse(JSON.stringify(s));
 
+// ---------- lookups ----------
+
+interface ShapeIndex { n: number; at: Map<string, number>; hosted: Map<string, OpeningShape[]> }
+const indexes = new WeakMap<Shape[], ShapeIndex>();
+
+/**
+ * Where each shape is in the list, and the openings in each wall. Rebuilt when the list is a new
+ * array or has changed length, so shapes must be added, removed or reordered (never swapped in
+ * place), and an id or an opening's wall must not change once it is in the drawing.
+ */
+function shapeIndex(shapes: Shape[]): ShapeIndex {
+  let ix = indexes.get(shapes);
+  if (ix && ix.n === shapes.length) return ix;
+  ix = { n: shapes.length, at: new Map(), hosted: new Map() };
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i];
+    if (!ix.at.has(s.id)) ix.at.set(s.id, i);
+    if (s.type !== 'opening') continue;
+    const list = ix.hosted.get(s.wall);
+    if (list) list.push(s); else ix.hosted.set(s.wall, [s]);
+  }
+  indexes.set(shapes, ix);
+  return ix;
+}
+
+/** The shape with this id, without searching the whole list. */
+export function findShape(doc: Doc, id: string): Shape | undefined {
+  const i = shapeIndex(doc.shapes).at.get(id);
+  return i === undefined ? undefined : doc.shapes[i];
+}
+
 // ---------- key points ----------
 
 export interface KeyPt { key: string; p: Pt; kind: 'end' | 'mid' | 'center' | 'corner' | 'quad' | 'origin' }
@@ -354,8 +385,8 @@ export function moveShape(s: Shape, d: Pt, doc: Doc, movingIds?: Set<string>) {
       return;
     }
     case 'dim': {
-      const attachedA = !!s.a.ref && !!doc.shapes.find((o) => o.id === s.a.ref!.id);
-      const attachedB = !!s.b.ref && !!doc.shapes.find((o) => o.id === s.b.ref!.id);
+      const attachedA = !!s.a.ref && !!findShape(doc, s.a.ref.id);
+      const attachedB = !!s.b.ref && !!findShape(doc, s.b.ref.id);
       const followsA = attachedA && movingIds?.has(s.a.ref!.id);
       const followsB = attachedB && movingIds?.has(s.b.ref!.id);
       if (attachedA && attachedB && !followsA && !followsB) {
@@ -374,7 +405,7 @@ export function moveShape(s: Shape, d: Pt, doc: Doc, movingIds?: Set<string>) {
 
 export function resolveAnchor(doc: Doc, a: Anchor): Pt {
   if (a.ref) {
-    const target = doc.shapes.find((s) => s.id === a.ref!.id);
+    const target = findShape(doc, a.ref.id);
     if (target && target.type !== 'dim') {
       const p = getKeyPoint(target, a.ref.key, doc);
       if (p) return p;
@@ -405,9 +436,8 @@ export function dimGeometry(doc: Doc, s: DimShape): DimGeom {
 
 /** Refresh cached coordinates on attached dimension ends; detach from deleted shapes. */
 export function syncDims(doc: Doc) {
-  const wallIds = new Set(doc.shapes.filter((s) => s.type === 'wall').map((s) => s.id));
-  doc.shapes = doc.shapes.filter((s) => s.type !== 'opening' || wallIds.has(s.wall));
-  const ids = new Set(doc.shapes.map((s) => s.id));
+  const stays = (s: Shape) => s.type !== 'opening' || findShape(doc, s.wall)?.type === 'wall';
+  if (!doc.shapes.every(stays)) doc.shapes = doc.shapes.filter(stays);
   for (const s of doc.shapes) {
     if (s.type !== 'dim') continue;
     for (const k of ['a', 'b'] as const) {
@@ -415,7 +445,7 @@ export function syncDims(doc: Doc) {
       if (!an.ref) continue;
       const p = resolveAnchor(doc, an);
       an.x = p.x; an.y = p.y;
-      if (!ids.has(an.ref.id)) delete an.ref;
+      if (!findShape(doc, an.ref.id)) delete an.ref;
     }
   }
 }
@@ -446,6 +476,18 @@ export function segments(s: Shape): Seg[] {
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;
+/** Width of a line of text at 100 px, remembered (measuring is slow and hovering asks constantly). */
+const widths = new Map<string, number>();
+function lineWidth100(ctx: CanvasRenderingContext2D, line: string): number {
+  let w = widths.get(line);
+  if (w === undefined) {
+    ctx.font = `100px ${FONT_FAMILY}`;
+    w = ctx.measureText(line).width;
+    if (widths.size > 5000) widths.clear();
+    widths.set(line, w);
+  }
+  return w;
+}
 export const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 export const PT_MM = 25.4 / 72;
 
@@ -460,8 +502,7 @@ export function textBox(s: TextShape, doc: Doc): Box {
   let w = 0;
   const lines = textLines(s);
   if (measureCtx) {
-    measureCtx.font = `100px ${FONT_FAMILY}`;
-    for (const l of lines) w = Math.max(w, (measureCtx.measureText(l).width / 100) * h);
+    for (const l of lines) w = Math.max(w, (lineWidth100(measureCtx, l) / 100) * h);
   } else w = Math.max(...lines.map((l) => l.length)) * h * 0.55;
   return { x0: s.x, y0: s.y, x1: s.x + Math.max(w, h * 0.3), y1: s.y + h * 1.2 * lines.length };
 }
@@ -574,7 +615,7 @@ export interface OpeningGeom {
 }
 
 export function openingGeom(doc: Doc, o: OpeningShape, wallOverride?: WallShape): OpeningGeom | null {
-  const wall = wallOverride ?? (doc.shapes.find((s) => s.id === o.wall) as WallShape | undefined);
+  const wall = wallOverride ?? (findShape(doc, o.wall) as WallShape | undefined);
   if (!wall || wall.type !== 'wall') return null;
   const v = sub(wall.b, wall.a);
   const L = Math.hypot(v.x, v.y);
@@ -598,16 +639,8 @@ export function openingOutline(g: OpeningGeom, o: OpeningShape): Pt[] {
   return pts;
 }
 
-/** Openings hosted by each wall. */
-export function openingsByWall(doc: Doc): Map<string, OpeningShape[]> {
-  const m = new Map<string, OpeningShape[]>();
-  for (const s of doc.shapes) {
-    if (s.type !== 'opening') continue;
-    const list = m.get(s.wall);
-    if (list) list.push(s); else m.set(s.wall, [s]);
-  }
-  return m;
-}
+/** Openings hosted by each wall (shared: don't modify). */
+export const openingsByWall = (doc: Doc): ReadonlyMap<string, OpeningShape[]> => shapeIndex(doc.shapes).hosted;
 
 /** Solid stretches of a wall between its openings, as distances along the wall. */
 export function wallPieces(w: WallShape, openings: OpeningShape[] | undefined): { s0: number; s1: number; end0: boolean; end1: boolean }[] {
@@ -638,7 +671,7 @@ export function wallEndsAt(doc: Doc, p: Pt, exclude: Set<string>): { id: string;
 
 /** Move one end of a wall, keeping its doors and windows where they are on the plan. */
 export function moveWallEnd(doc: Doc, w: WallShape, key: 'a' | 'b', p: Pt) {
-  const hosted = doc.shapes.filter((s): s is OpeningShape => s.type === 'opening' && s.wall === w.id);
+  const hosted = openingsByWall(doc).get(w.id) ?? [];
   const centres = hosted.map((o) => openingGeom(doc, o)?.c ?? null);
   w[key] = { x: p.x, y: p.y };
   const d = norm(sub(w.b, w.a));

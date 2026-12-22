@@ -163,6 +163,15 @@ function buildMenu() {
         item('Show Grid', 'toggleGrid', "CmdOrCtrl+'"),
         item('Snap to Grid', 'toggleSnap', 'CmdOrCtrl+Shift+\''),
         { type: 'separator' },
+        {
+          label: 'Performance',
+          submenu: [
+            item('Automatic (suits this computer)', 'perf:auto', undefined, { type: 'radio', id: 'perf:auto', checked: true }),
+            item('Save Memory and Power', 'perf:low', undefined, { type: 'radio', id: 'perf:low' }),
+            item('Best Quality', 'perf:high', undefined, { type: 'radio', id: 'perf:high' }),
+          ],
+        },
+        { type: 'separator' },
         { role: 'togglefullscreen' },
         { label: 'Developer Tools', accelerator: isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => win?.webContents.toggleDevTools() },
       ],
@@ -363,6 +372,12 @@ ipcMain.on('set-state', (_e, state) => {
     win.setDocumentEdited(!!state.dirty);
     win.setRepresentedFilename(state.path ?? '');
   }
+});
+
+// The page remembers the performance setting; show it in the menu.
+ipcMain.on('set-performance', (_e, mode) => {
+  const it = Menu.getApplicationMenu()?.getMenuItemById(`perf:${mode}`);
+  if (it) it.checked = true;
 });
 
 ipcMain.on('native-edit', (_e, cmd) => {

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('sdraw', {
   askUnsaved: (name) => ipcRenderer.invoke('ask-unsaved', name),
   showError: (message) => ipcRenderer.invoke('show-error', message),
   setState: (state) => ipcRenderer.send('set-state', state),
+  setPerformance: (mode) => ipcRenderer.send('set-performance', mode),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, cmd) => cb(cmd)),
   onOpenPath: (cb) => ipcRenderer.on('open-path', (_e, p) => cb(p)),
   nativeEdit: (cmd) => ipcRenderer.send('native-edit', cmd),

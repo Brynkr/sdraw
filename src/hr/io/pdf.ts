@@ -1,6 +1,6 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { stripExtension, type NewUnderlay } from './image';
+import { canvasToDataUrl, stripExtension, type NewUnderlay } from './image';
 
 let workerReady = false;
 function ensureWorker() {
@@ -40,12 +40,12 @@ export async function pdfToUnderlay(name: string, data: ArrayBuffer, pageNumber 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-    const dataUrl = canvas.toDataURL('image/png');
+    const { width: pixelWidth, height: pixelHeight } = canvas;
     return {
       name: stripExtension(name),
-      dataUrl,
-      pixelWidth: canvas.width,
-      pixelHeight: canvas.height,
+      dataUrl: await canvasToDataUrl(canvas),
+      pixelWidth,
+      pixelHeight,
       metersPerPixel: METRES_PER_POINT_AT_1_100 / scale,
       position: { x: 0, y: 0 },
       rotationDeg: 0,

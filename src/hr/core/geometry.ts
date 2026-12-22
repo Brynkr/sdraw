@@ -230,19 +230,28 @@ export interface JoinExtension { start: number; end: number }
  * half the thickness of the thickest other wall whose endpoint lies within 1 cm.
  */
 export function computeJoinExtensions(walls: Wall[]): Record<string, JoinExtension> {
-  const out: Record<string, JoinExtension> = {};
+  // Wall ends by square, so each end is only compared with those near it.
+  const cells = new Map<string, { w: Wall; p: Vec2 }[]>();
+  const cell = (v: number) => Math.floor(v / JOIN_TOLERANCE / 2);
   for (const w of walls) {
-    const ext: JoinExtension = { start: 0, end: 0 };
-    for (const o of walls) {
-      if (o.id === w.id) continue;
-      for (const wEnd of ['start', 'end'] as const) {
-        for (const oEnd of ['start', 'end'] as const) {
-          if (dist(w[wEnd], o[oEnd]) <= JOIN_TOLERANCE) ext[wEnd] = Math.max(ext[wEnd], o.thickness / 2);
-        }
+    for (const p of [w.start, w.end]) {
+      const key = `${cell(p.x)},${cell(p.y)}`;
+      const list = cells.get(key);
+      if (list) list.push({ w, p }); else cells.set(key, [{ w, p }]);
+    }
+  }
+  const at = (w: Wall, p: Vec2) => {
+    let ext = 0;
+    const cx = cell(p.x), cy = cell(p.y);
+    for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) {
+      for (const o of cells.get(`${x},${y}`) ?? []) {
+        if (o.w.id !== w.id && dist(p, o.p) <= JOIN_TOLERANCE) ext = Math.max(ext, o.w.thickness / 2);
       }
     }
-    out[w.id] = ext;
-  }
+    return ext;
+  };
+  const out: Record<string, JoinExtension> = {};
+  for (const w of walls) out[w.id] = { start: at(w, w.start), end: at(w, w.end) };
   return out;
 }
 
@@ -365,8 +374,13 @@ export function wallPieces(
 /** Pieces of every wall of a level, with joins applied. Keyed by wall id. */
 export function levelWallPieces(level: Level): Record<string, WallBox[]> {
   const joins = computeJoinExtensions(level.walls);
+  const byWall = new Map<string, Opening[]>();
+  for (const o of level.openings) {
+    const list = byWall.get(o.wallId);
+    if (list) list.push(o); else byWall.set(o.wallId, [o]);
+  }
   const out: Record<string, WallBox[]> = {};
-  for (const w of level.walls) out[w.id] = wallPieces(w, level.openings, joins[w.id], level.elevation);
+  for (const w of level.walls) out[w.id] = wallPieces(w, byWall.get(w.id) ?? [], joins[w.id], level.elevation);
   return out;
 }
 
