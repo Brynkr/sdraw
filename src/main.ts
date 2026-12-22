@@ -8,6 +8,7 @@ import { run, openPath, openData, confirmDiscard } from './commands';
 import { desktop, isMac } from './platform';
 import { effectiveGrid } from './snap';
 import { offerRestore, startAutosave } from './autosave';
+import { perfMode } from './perf';
 
 document.documentElement.classList.add(isMac ? 'mac' : 'not-mac');
 if (desktop) document.documentElement.classList.add('desktop');
@@ -91,6 +92,7 @@ window.addEventListener('blur', () => setSpaceDown(false));
 
 if (desktop) {
   desktop.onMenu((cmd) => run(cmd));
+  desktop.setPerformance(perfMode());
   desktop.onOpenPath((p) => openPath(p));
 } else {
   window.addEventListener('beforeunload', (e) => {

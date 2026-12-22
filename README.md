@@ -64,6 +64,8 @@ Plain numbers use the drawing's units. You can add a unit to any value (`mm`, `c
 
 **Appearance.** SDraw follows the system's light or dark appearance. The drawing itself stays a white sheet in both, as it prints and exports.
 
+**Performance.** SDraw suits itself to the computer: with 4 GB of memory or two processor cores it saves both, and with 8 GB and eight cores or more it uses finer 3D shadows, full screen resolution, larger image exports and more undo steps. While you turn the 3D view on slow graphics, it's drawn a little coarser and sharpens when you stop. View → Performance overrides this (Automatic, Save Memory and Power, Best Quality). A PNG of a very large drawing may come out below 200 dpi to fit the memory allowed; SDraw says so when it does.
+
 **Files.** Drawings are saved as `.sdraw` (readable JSON; 0.4 writes version 2, and older drawings are upgraded when opened). SVG and PNG export show the active storey.
 
 ## Development
@@ -83,11 +85,16 @@ Code layout (`src/`):
 - `snap.ts`, `tools.ts`, `canvas.ts`: snapping, tools, view and input
 - `ui.ts`, `dialog.ts`, `contextmenu.ts`, `help.ts`, `commands.ts`, `imports.ts`, `autosave.ts`: panels, dialogs, right-click menu, shortcut list, commands, importers, autosave
 - `joins.ts`, `roomdetect.ts`: keeping walls and rooms joined when walls move; finding the spaces walls enclose
-- `app.ts`: state and undo
-- `house3d/`: the 3D view. `adapter.ts` converts between SDraw drawings and HouseRotator projects; `viewer.ts` draws them with three.js (walls, roofs, fences, picking, walk mode)
+- `app.ts`, `snapshot.ts`: state and undo (each undo step shares whatever didn't change with the one before)
+- `perf.ts`: how much memory and graphics power to use on this computer
+- `house3d/`: the 3D view. `adapter.ts` converts between SDraw drawings and HouseRotator projects; `viewer.ts` draws them with three.js (walls, roofs, fences, picking, walk mode); `batch.ts` merges the parts into one mesh per material
 - `hr/`: code that came from HouseRotator (its git history is part of this repo's). `hr/core` is the house geometry: walls around openings, slabs, roofs, hips, fences, the project validator and samples. `hr/io` has the PDF plan detector, DXF/image/PDF readers. `hr/editor` has calibration and boundary helpers.
 
 The desktop shell is in `electron/`.
+
+To measure speed, run `npm run dev`, then `npx electron scripts/bench-run.cjs small` (or `medium`, `big`) in another terminal. It times hovering, drawing, undo, 3D and so on with a generated plan, in a window that isn't shown.
+
+`three`, `pdfjs-dist` and `dxf-parser` are dev dependencies on purpose: Vite bundles them into `dist/`, so the packaged app doesn't need their folders as well.
 
 ## Building installers
 

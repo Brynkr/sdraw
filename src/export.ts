@@ -2,6 +2,7 @@
 
 import { Box, emptyBox, unionBox, boxValid } from './geom';
 import { Doc, Shape, Style, WallShape, bounds, isVisible, textHeight, textLines, FONT_FAMILY } from './model';
+import { budget } from './perf';
 import { renderDoc, dimParts, dashArray, wallStrokes, openingParts, roomLabel, boundaryLabels } from './render';
 
 const MARGIN_PAPER_MM = 10;
@@ -117,12 +118,16 @@ export function toSVG(doc: Doc): string {
   return out.join('\n');
 }
 
-/** Render to PNG at a given resolution (dots per inch of paper at the drawing scale). */
-export async function toPNG(doc: Doc, dpi = 200): Promise<Uint8Array> {
+/**
+ * Render to PNG at a given resolution (dots per inch of paper at the drawing scale), or the best
+ * this computer's memory allows. Returns the resolution used.
+ */
+export async function toPNG(doc: Doc, dpi = 200): Promise<{ data: Uint8Array; dpi: number }> {
   const b = exportBounds(doc);
   let pxPerMm = dpi / 25.4 / doc.scale;
   const maxSide = 12000;
-  pxPerMm = Math.min(pxPerMm, maxSide / (b.x1 - b.x0), maxSide / (b.y1 - b.y0));
+  const w = b.x1 - b.x0, h = b.y1 - b.y0;
+  pxPerMm = Math.min(pxPerMm, maxSide / w, maxSide / h, Math.sqrt(budget().exportPixels / (w * h)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round((b.x1 - b.x0) * pxPerMm));
   canvas.height = Math.max(1, Math.round((b.y1 - b.y0) * pxPerMm));
@@ -131,6 +136,7 @@ export async function toPNG(doc: Doc, dpi = 200): Promise<Uint8Array> {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   renderDoc(ctx, doc, { z: pxPerMm, tx: -b.x0 * pxPerMm, ty: -b.y0 * pxPerMm, minPx: 1 });
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+  canvas.width = canvas.height = 0; // give the pixels back now
   if (!blob) throw new Error('Could not create the PNG image.');
-  return new Uint8Array(await blob.arrayBuffer());
+  return { data: new Uint8Array(await blob.arrayBuffer()), dpi: Math.round(pxPerMm * 25.4 * doc.scale) };
 }

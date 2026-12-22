@@ -20,6 +20,14 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+/** A canvas as a PNG data URL. Encodes in the background, then empties the canvas (it can hold 100 MB or more). */
+export async function canvasToDataUrl(canvas: HTMLCanvasElement): Promise<string> {
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+  canvas.width = canvas.height = 0;
+  if (!blob) throw new Error('There was not enough memory to make the image.');
+  return blobToDataUrl(blob);
+}
+
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();

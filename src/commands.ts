@@ -12,6 +12,7 @@ import { zoomBy, zoomToFit, zoomActualSize } from './canvas';
 import { setTool, closeTextEditor } from './tools';
 import { desktop, openFile, saveFile, exportFile, askUnsaved, showError } from './platform';
 import { choose, toast } from './dialog';
+import { setPerfMode, type PerfMode } from './perf';
 
 const baseName = () => app.fileName.replace(/\.(sdraw|house\.json|json)$/i, '') || 'Untitled';
 
@@ -153,7 +154,9 @@ async function exportAs(kind: 'svg' | 'png') {
     if (kind === 'svg') {
       exported(await exportFile(`${baseName()}.svg`, toSVG(app.doc), { name: 'SVG image', extensions: ['svg'] }, 'image/svg+xml'), level);
     } else {
-      exported(await exportFile(`${baseName()}.png`, await toPNG(app.doc, 200), { name: 'PNG image', extensions: ['png'] }, 'image/png'), level);
+      const { data, dpi } = await toPNG(app.doc, 200);
+      exported(await exportFile(`${baseName()}.png`, data, { name: 'PNG image', extensions: ['png'] }, 'image/png'),
+        dpi < 200 ? `${level} at ${dpi} dpi (large drawing)` : level);
     }
   } catch (e) {
     showError(`Export failed: ${(e as Error).message}`);
@@ -217,6 +220,12 @@ function editCmd(cmd: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll', 
 export async function run(cmd: string) {
   if (cmd.startsWith('tool:')) return setTool(cmd.slice(5) as ToolName);
   if (cmd.startsWith('sample:')) return openSample(cmd.slice(7));
+  if (cmd.startsWith('perf:')) {
+    const m = cmd.slice(5) as PerfMode;
+    setPerfMode(m);
+    toast(m === 'low' ? 'Performance: saving memory and power.' : m === 'high' ? 'Performance: best quality.' : 'Performance: automatic.', 2500);
+    return;
+  }
   switch (cmd) {
     case 'new': if (await confirmDiscard()) { newDocument(); zoomToFit(); } return;
     case 'open': return open();

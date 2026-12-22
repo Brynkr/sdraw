@@ -1,7 +1,7 @@
 // Autosave: unsaved work is copied to local storage every few seconds, and offered
 // back on the next launch if the app closed without saving (crash, power cut...).
 
-import { app, isDirty, loadDoc } from './app';
+import { app, docRev, isDirty, loadDoc, markUnsaved } from './app';
 import { validateDoc, type Doc } from './model';
 import { choose, toast } from './dialog';
 import { zoomToFit } from './canvas';
@@ -15,14 +15,23 @@ export function clearAutosave() {
   try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ }
 }
 
+/** Browsers allow about this many characters; images past it can't be kept. */
+const MAX_CHARS = 5_000_000;
+/** What was written last, so an idle drawing isn't written again and again. */
+let written = '';
+
 function write() {
-  if (!isDirty()) return;
+  const key = `${docRev()} ${app.filePath} ${app.fileName}`;
+  if (key === written || !isDirty()) return;
+  written = key;
   const saved: Saved = { doc: app.doc, fileName: app.fileName, filePath: app.filePath, savedAt: new Date().toISOString() };
+  const noImages = (): Saved => ({ ...saved, doc: { ...app.doc, underlays: [] } });
+  const tooBig = app.doc.underlays.reduce((n, u) => n + u.dataUrl.length, 0) > MAX_CHARS;
   try {
-    localStorage.setItem(KEY, JSON.stringify(saved));
+    localStorage.setItem(KEY, JSON.stringify(tooBig ? noImages() : saved));
   } catch {
-    // Probably over the storage quota because of big underlay images: keep the drawing without them.
-    try { localStorage.setItem(KEY, JSON.stringify({ ...saved, doc: { ...app.doc, underlays: [] } })); } catch { /* give up quietly */ }
+    // Over the storage quota because of big underlay images: keep the drawing without them.
+    try { localStorage.setItem(KEY, JSON.stringify(noImages())); } catch { /* give up quietly */ }
   }
 }
 
@@ -46,7 +55,7 @@ export async function offerRestore(): Promise<boolean> {
   try {
     loadDoc(validateDoc(saved.doc), saved.filePath, saved.fileName);
     // Still unsaved: mark the restored state as changed so Save is offered.
-    app.savedSnapshot = '';
+    markUnsaved();
     zoomToFit();
     return true;
   } catch (e) {
@@ -57,5 +66,7 @@ export async function offerRestore(): Promise<boolean> {
 }
 
 export function startAutosave() {
-  setInterval(write, EVERY_MS);
+  // In a quiet moment, so it doesn't interrupt drawing.
+  const idle = window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 0));
+  setInterval(() => idle(write, { timeout: 5000 }), EVERY_MS);
 }

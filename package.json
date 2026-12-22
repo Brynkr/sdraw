@@ -101,18 +101,16 @@
     "@types/three": "^0.170.0",
     "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
+    "dxf-parser": "^1.1.2",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "pdfjs-dist": "^6.5.438",
+    "three": "^0.170.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2",
     "wait-on": "^9.5.1"
   },
   "desktopName": "sdraw.desktop",
-  "homepage": "https://example.com/sdraw",
-  "dependencies": {
-    "dxf-parser": "^1.1.2",
-    "pdfjs-dist": "^6.5.438",
-    "three": "^0.170.0"
-  }
+  "homepage": "https://example.com/sdraw"
 }

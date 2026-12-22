@@ -8,7 +8,7 @@
 // Captured positions are kept, so followJoins() can be applied again after every mouse move.
 
 import { Pt, add, sub, mul, dot, dist, distToSeg } from './geom';
-import { Doc, Shape, WallShape, isEditable, moveWallEnd } from './model';
+import { Doc, WallShape, findShape, isEditable, moveWallEnd } from './model';
 
 /** How close (mm) two points must be to count as joined. */
 const TOL = 0.5;
@@ -83,8 +83,7 @@ function hostEndAt(hosts: WallShape[], p: Pt): { id: string; key: End } | null {
 /** Move everything captured so it is joined to the walls' current positions again. */
 export function followJoins(doc: Doc, j: Joins) {
   if (!j.corners.length && !j.tees.length && !j.rooms.length) return;
-  const byId = new Map<string, Shape>(doc.shapes.map((s) => [s.id, s]));
-  const wall = (id: string) => { const s = byId.get(id); return s?.type === 'wall' ? s : null; };
+  const wall = (id: string) => { const s = findShape(doc, id); return s?.type === 'wall' ? s : null; };
   for (const c of j.corners) {
     const w = wall(c.id), h = wall(c.host);
     if (w && h) moveWallEnd(doc, w, c.key, h[c.hostKey]);
@@ -94,7 +93,7 @@ export function followJoins(doc: Doc, j: Joins) {
     if (w && h) moveWallEnd(doc, w, t.key, teePoint(w[other(t.key)], t.dir, h.a, h.b, t.p0));
   }
   for (const r of j.rooms) {
-    const room = byId.get(r.id);
+    const room = findShape(doc, r.id);
     if (room?.type !== 'room' || !room.pts[r.i]) continue;
     let p: Pt | null = null;
     if (r.end) { const w = wall(r.end.id); if (w) p = w[r.end.key]; }

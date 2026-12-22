@@ -1,9 +1,9 @@
 // The drawing canvas: painting (grid, document, overlays) and pointer/zoom input.
 
-import { Pt, add, mul, norm, sub } from './geom';
+import { Pt, Box, add, mul, norm, sub } from './geom';
 import { Shape, handles, dimGeometry, textBox, isEditable, levelBelow } from './model';
-import { app, onRedraw, redraw, docBounds, changed } from './app';
-import { renderDoc, drawShape, dimParts, openingParts, RenderOpts } from './render';
+import { app, onRedraw, redraw, docBounds, viewChanged, docRev, selectedShapes } from './app';
+import { renderDoc, drawShape, drawnBox, dimParts, openingParts, RenderOpts } from './render';
 import { effectiveGrid, SnapResult } from './snap';
 import { currentTool, Overlay, PEvent, editingId } from './tools';
 
@@ -12,8 +12,13 @@ const ACCENT = '#0a84ff';
 const SNAP = '#d63384';
 const SNAP_TAG = '#c2255c';
 const LABEL_TAG = '#26262a';
+/** The top layer: selection, handles and previews. It also takes the pointer. */
 let canvas: HTMLCanvasElement;
 let ctx: CanvasRenderingContext2D;
+/** Underneath: the grid and the drawing itself, repainted only when they look different. */
+let paper: HTMLCanvasElement;
+let pctx: CanvasRenderingContext2D;
+let paperKey = '';
 let W = 0, H = 0, dpr = 1;
 let spaceDown = false;
 let cursorListener: ((p: Pt | null) => void) | null = null;
@@ -36,7 +41,7 @@ export function zoomAt(s: Pt, factor: number) {
   v.tx = s.x - ((s.x - v.tx) * z) / v.z;
   v.ty = s.y - ((s.y - v.ty) * z) / v.z;
   v.z = z;
-  changed();
+  viewChanged();
 }
 export const zoomBy = (factor: number) => zoomAt({ x: W / 2, y: H / 2 }, factor);
 
@@ -49,7 +54,7 @@ export function zoomToFit(onlySelected = false) {
   app.view.z = z;
   app.view.tx = W / 2 - ((b.x0 + b.x1) / 2) * z;
   app.view.ty = H / 2 - ((b.y0 + b.y1) / 2) * z;
-  changed();
+  viewChanged();
 }
 
 /** Zoom so the drawing is shown at true paper size (1:scale) on a ~96 dpi screen. */
@@ -65,31 +70,20 @@ function updateCursor() {
 // ---------------------------------------------------------------- painting
 
 function paint() {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, W, H);
-  if (app.showGrid) drawGrid();
-  const opts: RenderOpts = { z: app.view.z * dpr, tx: app.view.tx * dpr, ty: app.view.ty * dpr, minPx: dpr };
-  if (editingId) opts.skip = new Set([editingId]);
-  drawUnderlays();
-  // The storey below shows faintly so the next floor can be lined up with it.
-  const below = levelBelow(app.doc);
-  if (below) {
-    ctx.save();
-    ctx.globalAlpha = 0.22;
-    renderDoc(ctx, app.doc, { ...opts, level: below.id });
-    ctx.restore();
+  const v = app.view;
+  const key = [docRev(), v.z, v.tx, v.ty, W, H, dpr, app.showGrid, app.doc.activeLevel, editingId, imagesLoaded].join(' ');
+  if (key !== paperKey) {
+    paperKey = key;
+    paintPaper();
   }
-  renderDoc(ctx, app.doc, opts);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
   const ov = makeOverlay();
-  for (const s of app.doc.shapes) {
-    if (!app.sel.has(s.id)) continue;
-    ov.highlight(s, ACCENT);
-  }
-  if (app.sel.size <= 4) {
-    for (const s of app.doc.shapes) {
-      if (!app.sel.has(s.id) || !isEditable(app.doc, s)) continue;
+  const selected = selectedShapes();
+  for (const s of selected) ov.highlight(s, ACCENT);
+  if (selected.length <= 4) {
+    for (const s of selected) {
+      if (!isEditable(app.doc, s)) continue;
       for (const h of handles(s, app.doc)) ov.handle(h.p);
     }
   }
@@ -97,16 +91,52 @@ function paint() {
   updateCursor();
 }
 
+/** drawnBox() of every shape, worked out again when the drawing changes. */
+let boxes: Box[] = [];
+let boxesRev = -1;
+
+function paintPaper() {
+  const { z, tx, ty } = app.view;
+  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  pctx.fillStyle = '#ffffff';
+  pctx.fillRect(0, 0, W, H);
+  if (app.showGrid) drawGrid(pctx);
+  if (boxesRev !== docRev()) {
+    boxesRev = docRev();
+    boxes = app.doc.shapes.map((s) => drawnBox(s, app.doc));
+  }
+  const a = toModel({ x: -2, y: -2 }), b = toModel({ x: W + 2, y: H + 2 });
+  const opts: RenderOpts = {
+    z: z * dpr, tx: tx * dpr, ty: ty * dpr, minPx: dpr, minText: 2 * dpr,
+    within: { box: { x0: a.x, y0: a.y, x1: b.x, y1: b.y }, boxes },
+  };
+  if (editingId) opts.skip = new Set([editingId]);
+  drawUnderlays(pctx);
+  // The storey below shows faintly so the next floor can be lined up with it.
+  const below = levelBelow(app.doc);
+  if (below) {
+    pctx.save();
+    pctx.globalAlpha = 0.22;
+    renderDoc(pctx, app.doc, { ...opts, level: below.id });
+    pctx.restore();
+  }
+  renderDoc(pctx, app.doc, opts);
+}
+
 const underlayImages = new Map<string, HTMLImageElement>();
+/** Counts images as they finish loading, so the paper is repainted with them. */
+let imagesLoaded = 0;
 
 /** Tracing images for the active storey, under everything else (screen only, never exported). */
-function drawUnderlays() {
+function drawUnderlays(ctx: CanvasRenderingContext2D) {
+  // Let go of images that are no longer in the drawing (they can be many megabytes each).
+  for (const id of underlayImages.keys()) if (!app.doc.underlays.some((u) => u.id === id)) underlayImages.delete(id);
   for (const u of app.doc.underlays) {
     if (u.level !== app.doc.activeLevel || !u.visible) continue;
     let img = underlayImages.get(u.id);
     if (!img || img.src !== u.dataUrl) {
       img = new Image();
-      img.onload = () => redraw();
+      img.onload = () => { imagesLoaded++; redraw(); };
       img.src = u.dataUrl;
       underlayImages.set(u.id, img);
     }
@@ -122,7 +152,7 @@ function drawUnderlays() {
   }
 }
 
-function drawGrid() {
+function drawGrid(ctx: CanvasRenderingContext2D) {
   const { z, tx, ty } = app.view;
   const g = effectiveGrid(z);
   const majorEvery = app.doc.gridMajor > 1 ? app.doc.gridMajor : 10;
@@ -363,6 +393,8 @@ function looksLikeMouseWheel(e: WheelEvent) {
 export function initCanvas() {
   canvas = document.getElementById('canvas') as HTMLCanvasElement;
   ctx = canvas.getContext('2d')!;
+  paper = document.getElementById('paper') as HTMLCanvasElement;
+  pctx = paper.getContext('2d', { alpha: false })!;
   const stage = document.getElementById('stage')!;
 
   const resize = () => {
@@ -374,12 +406,16 @@ export function initCanvas() {
       app.view.ty += (r.height - H) / 2;
     }
     W = r.width; H = r.height; dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-    canvas.style.width = `${W}px`;
-    canvas.style.height = `${H}px`;
+    for (const c of [paper, canvas]) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+      c.style.width = `${W}px`;
+      c.style.height = `${H}px`;
+    }
     if (firstSize && W) zoomToFit();
-    redraw();
+    // Resizing wiped both. Paint now: by the next frame the user would have seen a black plan.
+    paperKey = '';
+    paint();
   };
   new ResizeObserver(resize).observe(stage);
   // Moving a window between monitors with different scaling changes devicePixelRatio.
@@ -424,7 +460,7 @@ export function initCanvas() {
     if (panning) {
       panning = null;
       updateCursor();
-      changed();
+      redraw();
       return;
     }
     currentTool().up(pevent(e));
